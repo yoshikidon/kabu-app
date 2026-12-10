@@ -50,15 +50,16 @@ async function load() {
       if (e.status === 404) throw new Error(`リポジトリ「${cfg().repo}」にアクセスできません。①名前（owner/name）の綴り ②トークンの対象が、このリポジトリになっているか を確認してください`);
       throw e;
     }
-    const [open, closed, eq, morning, midday, summary] = await Promise.all([
+    const [open, closed, eq, morning, midday, summary, prices] = await Promise.all([
       safe(() => json("data/positions/open.json"), []),
       safe(() => json("data/positions/closed.json"), []),
       safe(async () => (await file("data/portfolio/equity.jsonl")).trim().split("\n").filter(Boolean).map(JSON.parse), []),
       safe(() => latest("data/trade/main/forecasts"), null),
       safe(() => latest("data/trade/main/midday"), null),
       safe(() => json("data/performance/forecast_summary.json"), null),
+      safe(() => json("prices.json?ref=prices"), null),   // 保有株の現在値（watch.yml などが専用ブランチ prices に置く）
     ]);
-    D = {open, closed, eq, morning, midday, summary, at: new Date()};
+    D = {open, closed, eq, morning, midday, summary, prices, at: new Date()};
     localStorage.setItem("cache", JSON.stringify(D));
     status(`更新 ${D.at.toLocaleTimeString("ja-JP", {hour: "2-digit", minute: "2-digit"})}`);
   } catch (e) {
@@ -118,13 +119,55 @@ function orders() {
   return parts.join("") || '<p class="sub">まだ指示がありません</p>';
 }
 
+// 現在値: prices ブランチの値 → 無ければ予想ファイルの値（昼の前場終値か、朝の前日終値）
+function quoteOf(tk) {
+  const q = D.prices?.prices?.[tk];
+  if (q?.price) return {price: q.price, prev: q.prev_close, at: q.at};
+  const m = D.midday?.stocks?.find(s => s.ticker === tk), f = D.morning?.stocks?.find(s => s.ticker === tk);
+  if (m?.am_close && (!f || D.midday.date >= D.morning.date)) return {price: m.am_close, prev: m.ref_close, at: `${D.midday.date} 前場終値`};
+  if (f?.ref_close) return {price: f.ref_close, at: "前日終値（朝の予想時点）"};
+  return null;
+}
+const sign = v => (v >= 0 ? "+" : "") ;
+const cls = v => v >= 0 ? "up" : "down";
+
 function holdings() {
   const stops = Object.fromEntries(((D.midday?.updates?.length ? D.midday : D.morning)?.updates || []).map(u => [u.ticker, u]));
-  const open = D.open.map(l => { const u = stops[l.ticker] || {}; return `<div class="row"><span><b>${esc(l.name)}</b><br><span class="sub">${esc(l.ticker)} ・ ${esc(l.buy_date)}</span></span>
-    <span style="text-align:right">${yen(l.shares)}株 @${px(l.buy_price)}<br><span class="sub">損切り ${px(u.stop)} ／ 利確 ${px(u.take_profit)}</span></span></div>`; }).join("");
+  let cost = 0, value = 0, day = 0, priced = 0;
+  const open = D.open.map(l => {
+    const u = stops[l.ticker] || {}, q = quoteOf(l.ticker);
+    let pl = "";
+    if (q) {
+      const v = q.price * l.shares, c = l.buy_price * l.shares, d = v - c, pct = d / c * 100;
+      cost += c; value += v; priced++;
+      if (q.prev) day += (q.price - q.prev) * l.shares;
+      pl = `<div class="pl"><span>現在 ${px(q.price)}${q.prev ? ` <span class="${cls(q.price - q.prev)}">（前日比 ${sign(q.price - q.prev)}${((q.price / q.prev - 1) * 100).toFixed(1)}%）</span>` : ""}<br><span class="sub">${esc(q.at)}</span></span>
+        <span style="text-align:right"><b class="${cls(d)}">${sign(d)}${yen(d)}円</b><br><b class="${cls(d)}">${sign(pct)}${pct.toFixed(2)}%</b></span></div>`;
+    } else pl = '<div class="pl sub">現在値がまだありません（「現在値を更新」を押してください）</div>';
+    return `<div class="lot"><div class="row"><span><b>${esc(l.name)}</b><br><span class="sub">${esc(l.ticker)} ・ ${esc(l.buy_date)}</span></span>
+    <span style="text-align:right">${yen(l.shares)}株 @${px(l.buy_price)}<br><span class="sub">損切り ${px(u.stop)} ／ 利確 ${px(u.take_profit)}</span></span></div>${pl}</div>`; }).join("");
+  const tot = cost ? (() => { const d = value - cost, pct = d / cost * 100; return `<div class="card"><h2>評価損益（保有中の合計${priced < D.open.length ? `・${D.open.length - priced}件は値なし` : ""}）</h2>
+    <div class="big ${cls(d)}">${sign(d)}${yen(d)}円 <span style="font-size:18px">${sign(pct)}${pct.toFixed(2)}%</span></div>
+    <div class="sub">評価額 ${yen(value)}円 ／ 取得額 ${yen(cost)}円${day ? ` ／ 今日 <span class="${cls(day)}">${sign(day)}${yen(day)}円</span>` : ""}</div>
+    <div class="note">値の時点 ${esc(D.prices?.updated_at || "予想ファイルの値")}。場中は30分ごと（約20分遅れ）に自動で更新。</div></div>`; })() : "";
   const closed = [...D.closed].reverse().slice(0, 20).map(c => `<div class="row"><span>${esc(c.name)}<br><span class="sub">${esc(c.buy_date)}→${esc(c.sell_date)}</span></span>
     <span style="text-align:right">${yen(c.shares)}株<br><b class="${c.realized_pct >= 0 ? "up" : "down"}">${c.realized_pct >= 0 ? "+" : ""}${c.realized_pct}%</b></span></div>`).join("");
-  return `<div class="card"><h2>保有中</h2>${open || '<p class="sub">保有はありません</p>'}</div><div class="card"><h2>売却履歴（直近20件）</h2>${closed || '<p class="sub">まだありません</p>'}</div>`;
+  return `${tot}<div class="card"><h2>保有中</h2>${open || '<p class="sub">保有はありません</p>'}
+    ${D.open.length ? '<button class="primary" id="rq">現在値を更新</button><div id="rqmsg"></div>' : ""}</div>
+    <div class="card"><h2>売却履歴（直近20件）</h2>${closed || '<p class="sub">まだありません</p>'}</div>`;
+}
+
+function bindHoldings() {
+  const b = $("#rq"); if (!b) return;
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const repo = await (await api("")).json();
+      await api("actions/workflows/prices.yml/dispatches", {method: "POST", body: JSON.stringify({ref: repo.default_branch})});
+      $("#rqmsg").innerHTML = '<div class="note">取りに行きました。約1分後に右上の ↻ を押してください（値は約20分遅れ）。</div>';
+    } catch (e) { $("#rqmsg").innerHTML = `<div class="note down">${esc(e.message)}</div>`; }
+    b.disabled = false;
+  };
 }
 
 let regSide = "buy";
@@ -176,6 +219,7 @@ function render() {
   const bad = $("#status").className === "err" ? `<div class="card down">${esc($("#status").textContent)}</div>` : "";
   $("#view").innerHTML = (tab === "settings" ? "" : bad) + ({home, orders, holdings, register, settings}[tab])();
   if (tab === "register") bindRegister();
+  if (tab === "holdings") bindHoldings();
   if (tab === "settings") $("#sv").onclick = () => {
     const repo = $("#sr").value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\/$/, ""), token = $("#st").value.trim();
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return status("リポジトリは owner/name の形で入力してください（例 yoshikidon/○○○）", true);

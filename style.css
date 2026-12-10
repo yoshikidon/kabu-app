@@ -29,3 +29,5 @@ button.primary:disabled{opacity:.5}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
 svg{width:100%;height:auto;display:block}
 .note{font-size:12px;color:var(--sub);margin-top:8px}
+.lot{border-bottom:1px solid var(--line);padding:4px 0}.lot:last-of-type{border-bottom:0}.lot .row{border-bottom:0}
+.pl{display:flex;justify-content:space-between;gap:8px;padding:0 0 6px;font-size:14px}
