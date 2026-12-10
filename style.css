@@ -7,7 +7,7 @@ h1{font-size:20px;margin:0}
 h2{font-size:15px;margin:0 0 8px;color:var(--sub);font-weight:600}
 #reload{font-size:22px;background:none;border:0;color:var(--acc);padding:4px 8px}
 #status{padding:0 16px;font-size:13px;color:var(--sub);min-height:20px}
-#status.err{color:var(--down)}
+#status.err{color:var(--down);font-weight:600;padding-top:8px;padding-bottom:8px}
 main{padding:8px 16px 16px;max-width:640px;margin:0 auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}

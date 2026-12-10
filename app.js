@@ -14,7 +14,8 @@ function status(msg, err) { const s = $("#status"); s.textContent = msg || ""; s
 
 async function api(path, opt = {}) {
   const {repo, token} = cfg();
-  if (!repo || !token) throw new Error("設定タブでリポジトリ名とトークンを入れてください");
+  if (!repo) throw new Error("設定タブの「リポジトリ」が空です。owner/name の形で入力して保存してください");
+  if (!token) throw new Error("設定タブの「トークン」が空です。入力して保存してください");
   const r = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
     ...opt,
     headers: {Authorization: `Bearer ${token}`, Accept: opt.raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
@@ -163,8 +164,8 @@ function bindRegister() {
 
 function settings() {
   const c = cfg();
-  return `<div class="card"><label>リポジトリ（owner/name）</label><input id="sr" value="${esc(c.repo)}" placeholder="yoshikidon/stock-trading-ai-tool" autocapitalize="off" autocorrect="off">
-  <label>トークン（Fine-grained PAT）</label><input id="st" type="password" value="${esc(c.token)}" autocomplete="off" placeholder="github_pat_…">
+  return `<div class="card"><label>リポジトリ（owner/name）</label><input id="sr" value="${esc(c.repo)}" placeholder="（未入力）owner/リポジトリ名 の形で入力" autocapitalize="off" autocorrect="off">
+  <label>トークン（Fine-grained PAT）</label><input id="st" type="password" value="${esc(c.token)}" autocomplete="off" placeholder="（未入力）github_pat_… を貼り付け">
   <button class="primary" id="sv">保存して読み込む</button>
   <div class="note">トークンはこの端末の中にだけ保存され、GitHub以外には送られません。権限は「このリポジトリのみ」＋ Contents: 読み取り ＋ Actions: 読み書き。有効期限も付けてください。失くしたら GitHub の設定から失効できます。</div></div>`;
 }
@@ -176,7 +177,10 @@ function render() {
   $("#view").innerHTML = (tab === "settings" ? "" : bad) + ({home, orders, holdings, register, settings}[tab])();
   if (tab === "register") bindRegister();
   if (tab === "settings") $("#sv").onclick = () => {
-    localStorage.setItem("repo", $("#sr").value.trim()); localStorage.setItem("token", $("#st").value.trim()); tab = "home"; load();
+    const repo = $("#sr").value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\/$/, ""), token = $("#st").value.trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return status("リポジトリは owner/name の形で入力してください（例 yoshikidon/○○○）", true);
+    if (!token) return status("トークンを入力してください", true);
+    localStorage.setItem("repo", repo); localStorage.setItem("token", token); tab = "home"; load();
   };
 }
 
@@ -184,4 +188,4 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b
 $("#reload").onclick = load;
 document.addEventListener("visibilitychange", () => { if (!document.hidden && cfg().token && (!D.at || Date.now() - new Date(D.at) > 120000)) load(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
-if (!cfg().token) { tab = "settings"; render(); status("はじめに設定タブでリポジトリ名とトークンを入れてください"); } else { try { D = JSON.parse(localStorage.getItem("cache")) || {}; D.open ||= []; D.closed ||= []; render(); } catch {} load(); }
+if (!cfg().token || !cfg().repo) { tab = "settings"; render(); status("はじめに設定タブでリポジトリ名とトークンを入れてください"); } else { try { D = JSON.parse(localStorage.getItem("cache")) || {}; D.open ||= []; D.closed ||= []; render(); } catch {} load(); }
