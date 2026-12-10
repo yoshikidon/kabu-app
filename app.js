@@ -21,7 +21,11 @@ async function api(path, opt = {}) {
               "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? {"Content-Type": "application/json"} : {})},
     cache: "no-store",
   });
-  if (!r.ok) { const e = new Error(`GitHub ${r.status}: ${r.status === 404 ? "見つかりません（権限かパスを確認）" : (await r.text()).slice(0, 120)}`); e.status = r.status; throw e; }
+  if (!r.ok) {
+    const hint = {401: "トークンが無効か期限切れです。作り直して設定タブに貼ってください", 403: "権限が足りません（Contents: 読み取り / Actions: 読み書き が付いているか確認）",
+                  404: "見つかりません"}[r.status] || (await r.text()).slice(0, 120);
+    const e = new Error(`GitHub ${r.status}: ${hint}`); e.status = r.status; throw e;
+  }
   return r;
 }
 const file = async p => (await api(`contents/${p}`, {raw: true})).text();
@@ -40,6 +44,11 @@ const safe = async (f, dflt) => { try { return await f(); } catch (e) { if (e.st
 async function load() {
   status("読み込み中…");
   try {
+    // 先にリポジトリへ届くか確かめる。名前違い・トークンの対象外はどちらも 404 になり、空の画面に見えてしまうため
+    try { await api(""); } catch (e) {
+      if (e.status === 404) throw new Error(`リポジトリ「${cfg().repo}」にアクセスできません。①名前（owner/name）の綴り ②トークンの対象が、このリポジトリになっているか を確認してください`);
+      throw e;
+    }
     const [open, closed, eq, morning, midday, summary] = await Promise.all([
       safe(() => json("data/positions/open.json"), []),
       safe(() => json("data/positions/closed.json"), []),
@@ -163,7 +172,8 @@ function settings() {
 function render() {
   $("#title").textContent = TITLES[tab];
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
-  $("#view").innerHTML = ({home, orders, holdings, register, settings}[tab])();
+  const bad = $("#status").className === "err" ? `<div class="card down">${esc($("#status").textContent)}</div>` : "";
+  $("#view").innerHTML = (tab === "settings" ? "" : bad) + ({home, orders, holdings, register, settings}[tab])();
   if (tab === "register") bindRegister();
   if (tab === "settings") $("#sv").onclick = () => {
     localStorage.setItem("repo", $("#sr").value.trim()); localStorage.setItem("token", $("#st").value.trim()); tab = "home"; load();
