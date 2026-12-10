@@ -1,5 +1,5 @@
 // アプリの外枠だけをキャッシュする。データ（GitHub API）は一切キャッシュしない（常に最新・トークンを残さない）。
-const CACHE = "kabu-ai-v2";
+const CACHE = "kabu-ai-v4";
 const SHELL = ["./", "index.html", "app.js", "style.css", "manifest.webmanifest", "icon-180.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => {

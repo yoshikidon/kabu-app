@@ -14,17 +14,29 @@
 </head>
 <body>
 <header>
+  <button id="back" class="icon" aria-label="戻る" hidden>
+    <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+  </button>
   <h1 id="title">ホーム</h1>
-  <button id="reload" aria-label="更新">↻</button>
+  <span id="qbadge" class="badge b-warn" hidden></span>
+  <div class="hbtns">
+    <button id="eye" class="icon" aria-label="金額を隠す"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg></button>
+    <button id="reload" class="icon" aria-label="更新"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>
+    <button id="menu" class="icon" aria-label="メニュー"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  </div>
 </header>
+<div id="ptr" aria-hidden="true">↓ 引っぱって更新</div>
 <div id="status" role="status"></div>
 <main id="view"></main>
+<button id="fab" aria-label="売買を登録"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>登録</span></button>
+<div id="toast" role="status"></div>
+<div id="sheet" hidden></div>
 <nav>
-  <button data-tab="home" class="on">ホーム</button>
-  <button data-tab="orders">注文</button>
-  <button data-tab="holdings">保有</button>
-  <button data-tab="register">登録</button>
-  <button data-tab="settings">設定</button>
+  <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>ホーム</button>
+  <button data-tab="orders"><svg viewBox="0 0 24 24"><path d="M9 4h6M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2M9 11h6M9 15h4"/></svg>注文<i id="badge" hidden></i></button>
+  <button data-tab="holdings"><svg viewBox="0 0 24 24"><path d="M3 7h18v13H3zM8 7V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M3 12h18"/></svg>保有</button>
+  <button data-tab="analysis"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>分析</button>
+  <button data-tab="stocks"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-8M15 8h5v5"/></svg>銘柄</button>
 </nav>
 <script src="app.js"></script>
 </body>
