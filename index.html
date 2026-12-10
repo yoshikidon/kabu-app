@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="株AI">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>株AI</title>
+</head>
+<body>
+<header>
+  <h1 id="title">ホーム</h1>
+  <button id="reload" aria-label="更新">↻</button>
+</header>
+<div id="status" role="status"></div>
+<main id="view"></main>
+<nav>
+  <button data-tab="home" class="on">ホーム</button>
+  <button data-tab="orders">注文</button>
+  <button data-tab="holdings">保有</button>
+  <button data-tab="register">登録</button>
+  <button data-tab="settings">設定</button>
+</nav>
+<script src="app.js"></script>
+</body>
+</html>
