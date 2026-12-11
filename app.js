@@ -317,9 +317,10 @@ function fillOf(o) {
 }
 const isRegistered = o => o.side === "buy" ? [...(D.open || []), ...(D.closed || [])].some(x => x.ticker === o.ticker && x.buy_date === o.date)
   : (D.closed || []).some(x => x.ticker === o.ticker && x.sell_date === o.date);
-// 注文の状態（端末に保存）: todo 未入力 / sent 入力済み / filled 約定 / none 不成立
-const OST = {todo: "未入力", sent: "入力済み", filled: "約定", none: "不成立"};
-const ostOf = o => isRegistered(o) ? "filled" : LSJ(`ost:${todayJ()}`, {})[o.key] || "todo";
+// 注文の状態（端末に保存）: todo 未判断 / filled 約定 / skip 自分の判断で見送り / none 不成立（指値に届かず）
+const OST = {todo: "未判断", filled: "約定", skip: "見送り", none: "不成立"};
+const ostOf = o => { if (isRegistered(o)) return "filled"; const v = LSJ(`ost:${todayJ()}`, {})[o.key]; return v === "skip" || v === "none" ? v : "todo"; };
+const dropped = o => ["skip", "none"].includes(ostOf(o));
 const setOst = (k, v) => { const m = LSJ(`ost:${todayJ()}`, {}); m[k] = v; LSS(`ost:${todayJ()}`, m); };
 
 // 現金の推定（登録した「ある日の現金」から売買・配当・入出金を足し引き。src/userdata.cash_on と同じ）
@@ -339,7 +340,7 @@ function cashOn(day) {
 }
 function money() {
   const pf = portfolio(), cash = cashOn(todayJ());
-  const pend = sum(allOrders().filter(o => o.side === "buy" && !isRegistered(o) && ostOf(o) !== "none"), o => { const p = o.type === "market" ? (quoteOf(o.ticker)?.price || 0) : o.limit; return p * o.shares + fee(p * o.shares, "tokutei"); });
+  const pend = sum(allOrders().filter(o => o.side === "buy" && !isRegistered(o) && !dropped(o)), o => { const p = o.type === "market" ? (quoteOf(o.ticker)?.price || 0) : o.limit; return p * o.shares + fee(p * o.shares, "tokutei"); });
   const total = cash == null ? null : cash + pf.value;
   const bySt = {}; pf.vs.filter(v => v.q).forEach(v => { bySt[v.l.ticker] = (bySt[v.l.ticker] || 0) + v.value; });
   const top = Object.entries(bySt).sort((a, b) => b[1] - a[1])[0];
@@ -509,17 +510,17 @@ function todos() {   // 今日やること（自動で済みになるものと�
     return out;
   }
   if (D.morning?.date === t) {
-    out.push(os.some(o => o.when === "朝") ? {k: "am", t: `朝の注文 ${os.filter(o => o.when === "朝").length}件 を野村に入力（9:00 まで）`, go: "orders",
-      auto: os.filter(o => o.when === "朝").every(o => ostOf(o) !== "todo")} : {k: "am", t: "朝の指示を確認（今日は注文なし）", auto: true});
+    out.push(os.some(o => o.when === "朝") ? {k: "am", t: `朝の注文 ${os.filter(o => o.when === "朝").length}件 を確認（9:00 まで）`, go: "orders",
+      auto: os.filter(o => o.when === "朝").every(o => ostOf(o) !== "todo" || fillOf(o))} : {k: "am", t: "朝の指示を確認（今日は注文なし）", auto: true});
   } else out.push({k: "am", t: "朝の指示を待つ（7:30 ごろ届く）", auto: false});
   if (hm >= "11:40") out.push(D.midday?.date === t ? {k: "pm", t: "昼の指示を確認（12:25 まで）", go: "orders",
     auto: !((D.midday.orders || []).length + (D.midday.cancels || []).length + (D.midday.changes || []).length) || os.filter(o => o.when === "昼").every(o => ostOf(o) !== "todo")} : {k: "pm", t: "昼の指示を待つ（11:40 ごろ）"});
   if (os.length && hm >= "09:00") {
-    const un = os.filter(o => fillOf(o) && !isRegistered(o) && ostOf(o) !== "none");
-    out.push({k: "fill", t: un.length ? `約定したはずの ${un.length}件 を登録` : "約定を確認して登録", go: "orders", auto: !un.length && os.every(o => isRegistered(o) || ["none"].includes(ostOf(o)) || (hm >= "15:40" && !fillOf(o)))});
+    const un = os.filter(o => fillOf(o) && !isRegistered(o) && !dropped(o));
+    out.push({k: "fill", t: un.length ? `約定したはずの ${un.length}件 を登録` : "約定を確認して登録", go: "orders", auto: !un.length && os.every(o => isRegistered(o) || dropped(o) || (hm >= "15:40" && !fillOf(o)))});
   }
   if ((D.open || []).length && [D.morning, D.midday].some(d => d?.date === t && (d.updates || []).length))
-    out.push({k: "lv", t: "保有株の逆指値・利確を、野村で最新の値に直す", go: "orders"});
+    out.push({k: "lv", t: "保有株の逆指値・利確を、最新の値に直す", go: "orders"});
   if (hm >= "16:40") out.push({k: "ver", t: "今日の答え合わせを見る", go: "verify"});
   return out;
 }
@@ -535,7 +536,7 @@ function alerts() {
   const out = [], t = todayJ(), hr = nowJ().getUTCHours(), near = +P().nearPct || 2, os = allOrders();
   const qn = LSJ("queue", []).length;
   if (qn) out.push(`<div class="alert info tap" data-flush="1"><b>📡 送信待ち ${qn}件</b><span>電波が戻ったら自動で送ります（タップで今すぐ）</span></div>`);
-  const un = os.filter(o => fillOf(o) && !isRegistered(o) && ostOf(o) !== "none");
+  const un = os.filter(o => fillOf(o) && !isRegistered(o) && !dropped(o));
   if (un.length) out.push(`<div class="alert bad tap" data-go="orders"><b>✅ 約定したはず ${un.length}件</b><span>${un.map(o => `${o.side === "buy" ? "買い" : "売り"} ${esc(nameOf(o.ticker))}`).join("、")}。登録が無いと翌朝の予想がずれます → 登録</span></div>`);
   if (os.length) out.push(`<div class="alert info tap" data-go="orders"><b>📋 今日の注文 ${os.length}件</b><span>${os.map(o => `${o.side === "buy" ? "買い" : "売り"} ${esc(nameOf(o.ticker))}（${OST[ostOf(o)]}）`).join("、")}</span></div>`);
   else if (D.morning?.date === t) out.push(`<div class="alert ok"><b>🧘 今日は注文なし</b><span>AI の判断は「何もしない」です。</span></div>`);
@@ -633,7 +634,6 @@ function home() {
 }
 
 // ───────────── 注文 ─────────────
-const nomuraUrl = () => U().nomura_url || "https://hometrade.nomura.co.jp/";
 // 寄付が上限を超えたときの株数（損失の上限 risk_cap_yen を守る）
 function adjShares(o, open) {
   if (!(open > 0) || !o.stop || !(open > o.stop)) return null;
@@ -680,22 +680,15 @@ function orderCard(o, i) {
     <div style="display:flex;align-items:baseline;gap:10px;margin-top:6px"><span class="big">${num(o.shares)}株</span><span class="mid">${how}</span><span class="sub">今日限り</span></div>
     ${after ? `<div class="sub">${esc(after)}</div>` : ""}${ai?.confidence ? `<div class="sub">AI: ${esc(CONF[ai.confidence] || ai.confidence)}</div>` : ""}
     ${reg ? `<div class="alert ok" style="margin-bottom:0"><b>✅ 登録済み</b><span>保有に入っています。</span></div>`
-      : fl ? `<div class="alert bad" style="margin-bottom:0"><b>✅ 約定したはず ${qm("fill")}</b><span>${fl === "maybe" ? "指値ちょうどまで動きました（約定していないことも）。" : "値動きが指値に届きました。"}野村で確かめて登録を。</span></div>` : ""}
+      : fl ? `<div class="alert bad" style="margin-bottom:0"><b>✅ 約定したはず ${qm("fill")}</b><span>${fl === "maybe" ? "指値ちょうどまで動きました（約定していないことも）。" : "値動きが指値に届きました。"}約定していたら登録を。</span></div>` : ""}
     ${body}
-    <div class="seg sm ost" data-ost="${esc(o.key)}">${Object.entries(OST).map(([k, t]) => `<button data-v="${k}" class="${st === k ? "on" : ""}" ${reg ? "disabled" : ""}>${t}</button>`).join("")}</div>
-    <div class="btns"><button class="btn" data-copy="${i}">📋 コピーして野村へ</button><button class="btn pri" data-fill="${i}" ${reg ? "disabled" : ""}>✅ 約定したら登録</button></div></div>`;
-}
-function orderText(o) {
-  const price = o.type === "market" ? "成行" : `指値 ${px(o.limit)}円`;
-  return [`【${o.side === "buy" ? "買い" : "売り"}】${nameOf(o.ticker)}（${code(o.ticker)}）`, `${o.shares}株 ${price} 当日中`,
-          o.stop ? `損切り（逆指値）: ${px(o.stop)}円以下で売り` : "", o.take_profit ? `利確: ${px(o.take_profit)}円で売り` : ""].filter(Boolean).join("\n");
+        <div class="btns"><button class="btn pri" data-fill="${i}" ${reg ? "disabled" : ""}>✅ 約定した（登録）</button><button class="btn" data-skip="${esc(o.key)}" ${reg ? "disabled" : ""}>${st === "skip" ? "↩︎ 見送りを戻す" : "🙅 自分の判断で見送り"}</button></div></div>`;
 }
 function orders() {
   const os = allOrders(), parts = [], t = todayJ();
   if (!D.morning) return '<div class="empty">まだ指示がありません</div>';
   parts.push(`<div class="card tight"><div class="otitle"><span><b>${esc(t.slice(5).replace("-", "/"))}</b> の注文</span><span class="sub">朝 ${esc(D.morning?.date || "—")}${D.midday ? ` ／ 昼 ${esc(D.midday.date)}` : ""}</span></div>
-    <div class="note" style="margin-top:4px">「コピーして野村へ」で注文の内容をコピーし、野村のアプリを開きます。入れたら状態を「入力済み」に。約定したら「約定したら登録」。</div>
-    <a class="btn link" href="${esc(nomuraUrl())}" target="_blank" rel="noopener">🏦 野村のアプリ・サイトを開く</a></div>`);
+    <div class="note" style="margin-top:4px">注文ごとに「約定した（登録）」か「自分の判断で見送り」を押してください。指値に届かず約定しなかったときは、見送りを押さなくても大丈夫です。</div></div>`);
   parts.push(os.length ? os.map(orderCard).join("") : `<div class="card empty">🧘 今日の注文はありません（何もしない）</div>`);
   const md = D.midday?.date === t ? D.midday : null;
   const ch = [...(md?.cancels || []).map(c => `<div class="row"><span>${esc(nameOf(c.ticker))}</span><span class="badge b-warn">朝の${c.side === "buy" ? "買い" : "売り"}を取り消し</span></div>`),
@@ -704,20 +697,14 @@ function orders() {
   const ups = uniq((D.open || []).map(l => l.ticker)).map(tk => {
     const lv = levelsOf(tk); return lv.stop || lv.take_profit ? `<div class="row"><span>${esc(nameOf(tk))}</span><span class="num">損切り <b class="down">${px(lv.stop)}</b> ／ 利確 <b class="up">${px(lv.take_profit)}</b></span></div>` : "";
   }).join("");
-  if (ups) parts.push(`<div class="card"><h2>保有株の逆指値・利確（最新）${qm("stop")}</h2>${ups}<div class="note">野村で入れている逆指値・指値と違えば、直しておきましょう。</div></div>`);
+  if (ups) parts.push(`<div class="card"><h2>保有株の逆指値・利確（最新）${qm("stop")}</h2>${ups}<div class="note">入れている逆指値・指値と違えば、直しておきましょう。</div></div>`);
   const notes = [...(D.morning?.date === t ? D.morning.notes || [] : []), ...(md?.notes || [])];
   if (notes.length) parts.push(`<div class="card"><h2>メモ</h2>${notes.map(n => `<div class="row sub"><span>${esc(n)}</span></div>`).join("")}</div>`);
   return parts.join("");
 }
 function bindOrders() {
   const os = allOrders();
-  $$("[data-copy]").forEach(b => b.onclick = async () => {
-    const o = os[+b.dataset.copy];
-    try { await navigator.clipboard.writeText(orderText(o)); toast("コピーしました。野村を開きます"); } catch { toast("コピーできませんでした"); }
-    if (ostOf(o) === "todo") setOst(o.key, "sent");
-    setTimeout(() => { window.open(nomuraUrl(), "_blank", "noopener"); render(); }, 500);
-  });
-  $$("[data-ost]").forEach(g => g.querySelectorAll("button").forEach(b => b.onclick = () => { setOst(g.dataset.ost, b.dataset.v); render(); }));
+  $$("[data-skip]").forEach(b => b.onclick = () => { const k = b.dataset.skip; setOst(k, ostOf(os.find(o => o.key === k)) === "skip" ? "todo" : "skip"); render(); });
   $$("[data-open]").forEach(inp => {
     const o = os[+inp.dataset.open], out = $(`#adj${inp.dataset.open}`);
     const upd = () => { const v = +inp.value, n = adjShares(o, v);
@@ -803,7 +790,9 @@ function assetsView(tk) {
   ${tk ? `<div class="card tap" data-stock="${esc(tk)}"><h2><span>この銘柄の詳細（ローソク足・AI の予想）</span><span class="chev">›</span></h2></div>` : ""}
   <div class="note" style="padding:0 6px">値段は日足の終値（約60日分）から計算した目安です。売りの手数料は見積り、税は引く前。</div>`;
 }
-const assets = () => assetsView(null), trend = () => assetsView(sub);
+// 「資産」タブ: 上の切り替えで 資産 / 分析 を行き来する
+const assetSeg = on => `<div class="seg" style="margin-bottom:12px"><button class="${on === "assets" ? "on" : ""}" data-go="assets">📈 資産</button><button class="${on === "analysis" ? "on" : ""}" data-go="analysis">📊 分析</button></div>`;
+const assets = () => assetSeg("assets") + assetsView(null), trend = () => assetsView(sub);
 
 // 保有の一覧: 銘柄ごとに「今いくら持っていて、損益はいくらか」
 function holdSummary() {
@@ -904,7 +893,8 @@ function statsOf(cs) {
   const wins = cs.filter(c => c.e.pre > 0), loss = cs.filter(c => c.e.pre <= 0), gw = sum(wins, c => c.e.pre), gl = -sum(loss, c => c.e.pre);
   return {n: cs.length, wins, loss, gw, gl, tot: gw - gl, rate: cs.length ? wins.length / cs.length * 100 : null, pf: gl ? gw / gl : null, held: cs.length ? sum(cs, c => c.held) / cs.length : null};
 }
-function analysis() {
+function analysis() { return assetSeg("analysis") + analysisBody(); }
+function analysisBody() {
   const all = (D.closed || []).map(closedView), cs = all.filter(c => inPeriod(c.sell_date)), y = todayJ().slice(0, 4), cy = all.filter(c => String(c.sell_date).startsWith(y));
   const st = statsOf(cs);
   const taxable = sum(cy.filter(c => c.acc !== "nisa"), c => c.e.pre), nisaGain = sum(cy.filter(c => c.acc === "nisa"), c => c.e.pre);
@@ -1580,8 +1570,6 @@ function settings() {
     <button class="btn" id="nsave" style="width:100%;margin-top:10px">通知の設定を保存</button></div>
   <div class="card"><h2>月の損失の上限</h2><label>今月の実現損失がこの額を超えたら、新しい買いを休むよう警告（円・0 で無し）</label>
     <input id="ll" inputmode="numeric" value="${esc(U().loss_limit || "")}" placeholder="例 30000"><button class="btn" id="llsave" style="width:100%;margin-top:10px">保存</button></div>
-  <div class="card"><h2>「野村を開く」の行き先</h2><input id="nu" value="${esc(U().nomura_url || "")}" placeholder="${esc(nomuraUrl())}" autocapitalize="off">
-    <div class="note">野村のアプリのリンクやサイトの URL。空なら野村ホームトレードのサイト。</div><button class="btn" id="nusave" style="width:100%;margin-top:10px">保存</button><div id="umsg"></div></div>
   <div class="card"><h2>その他</h2><button class="btn" id="clr">表示用のキャッシュを消す</button><div class="note">アプリの版: v4.1（2026-12）</div></div>`;
 }
 function bindSettings() {
@@ -1603,12 +1591,11 @@ function bindSettings() {
   };
   $("#nsave").onclick = () => saveU("set", "notify", {value: {...Object.fromEntries($$("[data-nt]").map(c => [c.dataset.nt, c.checked])), quiet_from: $("#qf").value, quiet_to: $("#qt").value}, msg: "通知の設定を保存しました"});
   $("#llsave").onclick = () => saveU("set", "loss_limit", {value: +$("#ll").value || 0, msg: "損失の上限を保存しました"});
-  $("#nusave").onclick = () => saveU("set", "nomura_url", {value: $("#nu").value.trim(), msg: "保存しました"});
 }
 
 // ───────────── はじめの案内 ─────────────
-const GUIDE = [["👋", "株AI へようこそ", "毎朝 AI が20銘柄を調べて「買う・売る・何もしない」を決めます。あなたは野村のアプリで注文を入れて、約定したらここに登録するだけ。"],
-  ["📋", "注文タブ", "朝 7:30・昼 11:40 に注文が届きます（ntfy に通知）。「コピーして野村へ」で内容をコピーして野村を開き、入れたら状態を「入力済み」に。"],
+const GUIDE = [["👋", "株AI へようこそ", "毎朝 AI が20銘柄を調べて「買う・売る・何もしない」を決めます。あなたは注文を入れて、約定したらここに登録（買わなかったら「見送り」）するだけ。"],
+  ["📋", "注文タブ", "朝 7:30・昼 11:40 に注文が届きます（ntfy に通知）。注文ごとに「約定した（登録）」か「自分の判断で見送り」を押します。"],
   ["✅", "約定したら登録", "引け後、値動きから「約定したはず」を自動で判定して知らせます。登録が無いと、翌朝の AI が間違った保有を前提にしてしまいます。"],
   ["💼", "保有・分析", "手数料（野村の表）込みの損益、NISA 枠、税、業種の偏り、AI どおりと自分の判断の成績が見られます。"],
   ["☰", "メニュー", "右上の ☰ から、現金・配当・ウォッチとアラート・答え合わせ・AI に質問・CSV 取り込み・稼働状況など。「?」をタップすると言葉の説明。"]];
@@ -1625,15 +1612,15 @@ function bindGuide() {
 }
 
 // ───────────── 画面の切り替え ─────────────
-const TITLES = {home: "ホーム", orders: "注文", holdings: "保有", analysis: "分析", stocks: "銘柄", stock: "銘柄", register: "売買の登録", settings: "設定", menu: "メニュー",
+const TITLES = {home: "ホーム", orders: "注文", holdings: "保有", analysis: "資産・分析", stocks: "銘柄", stock: "銘柄", register: "売買の登録", settings: "設定", menu: "メニュー",
   cash: "現金・入出金", dividends: "配当", tools: "計算機", pnlcal: "損益カレンダー", watch: "ウォッチ・アラート", events: "予定", sectors: "業種", verify: "答え合わせ",
-  lessons: "教訓", improve: "改善ログ", ask: "AI に質問", data: "データ", notifs: "通知の履歴", status: "稼働状況", glossary: "用語集", guide: "使い方", assets: "資産の推移", trend: "銘柄の推移", homeedit: "ホームの表示"};
+  lessons: "教訓", improve: "改善ログ", ask: "AI に質問", data: "データ", notifs: "通知の履歴", status: "稼働状況", glossary: "用語集", guide: "使い方", assets: "資産・分析", trend: "銘柄の推移", homeedit: "ホームの表示"};
 const VIEWS = {home, orders, holdings, analysis, stocks, stock, register, settings, menu, cash, dividends, tools, pnlcal, watch, events, sectors, verify, lessons, improve, ask, data,
   notifs, status: status_, glossary, guide, assets, trend, homeedit};
 const BIND = {assets: bindCharts, trend: bindCharts, home: bindCharts, orders: bindOrders, holdings: bindHoldings, analysis: () => { bindAnalysis(); bindCharts(); }, stocks: bindStocks, stock: () => { bindStock(); bindCharts(); },
   register: bindRegister, settings: bindSettings, cash: bindCash, dividends: bindDividends, tools: bindTools, pnlcal: bindPnlcal, watch: bindWatch, lessons: bindLessons, ask: bindAsk,
   data: bindData, sectors: bindSectors, guide: bindGuide, homeedit: bindHomeedit};
-const ROOT = ["home", "orders", "holdings", "analysis", "stocks"];
+const ROOT = ["home", "orders", "holdings", "assets", "analysis", "stocks"];
 let stack = [];
 function go(t, s, {replace = false} = {}) {
   if (!VIEWS[t]) t = "home";
@@ -1649,7 +1636,7 @@ function render() {
   $("#title").textContent = tab === "stock" ? (nameOf(sub) || "銘柄") : tab === "trend" ? `${nameOf(sub)} の推移` : TITLES[tab];
   $("#back").hidden = ROOT.includes(tab);
   $("#fab").hidden = !["home", "holdings"].includes(tab);
-  const rootOf = ROOT.includes(tab) ? tab : (stack.find(([t]) => ROOT.includes(t)) || [""])[0];
+  const rootOf = (t => t === "analysis" ? "assets" : t)(ROOT.includes(tab) ? tab : (stack.find(([t]) => ROOT.includes(t)) || [""])[0]);
   $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === rootOf));
   const os = allOrders().filter(o => ostOf(o) !== "filled" && ostOf(o) !== "none"), bd = $("#badge"); bd.hidden = !os.length; bd.textContent = os.length;
   $("#eye").classList.toggle("on", P().hide);
