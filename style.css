@@ -188,3 +188,13 @@ body.fs-s main{zoom:.92}
 body.fs-l main{zoom:1.12}
 .alert{flex-direction:column;gap:2px}
 .alert b{white-space:normal}
+.chips.scroll{flex-wrap:nowrap;overflow-x:auto;padding:2px 0 8px;margin:4px 0 0;-webkit-overflow-scrolling:touch}
+.chips.scroll .chip{flex:0 0 auto}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.row.total{border-top:2px solid var(--line);margin-top:2px}
+.donut svg{flex:0 0 108px;width:108px;height:108px}
+.donut .row{gap:6px}
+.donut .row>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.donut .num{white-space:nowrap}
+.row>span:first-child{min-width:0;flex:1}
+.row>span:last-child{flex:0 0 auto}
