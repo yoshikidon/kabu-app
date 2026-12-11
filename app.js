@@ -109,7 +109,7 @@ async function api(path, opt = {}) {
   const {repo, token} = cfg();
   if (!repo) throw new Error("設定の「リポジトリ」が空です。owner/name の形で入力して保存してください");
   if (!token) throw new Error("設定の「トークン」が空です。入力して保存してください");
-  const r = await fetch(path.startsWith("https://") ? path : `https://api.github.com/repos/${repo}/${path}`, {
+  const r = await fetch(path.startsWith("https://") ? path : `https://api.github.com/repos/${repo}${path ? "/" + path : ""}`, {
     ...opt,
     headers: {Authorization: `Bearer ${token}`, Accept: opt.raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
               "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? {"Content-Type": "application/json"} : {})},
@@ -118,9 +118,10 @@ async function api(path, opt = {}) {
   const exp = r.headers.get("github-authentication-token-expiration");   // 読めればトークンの期限を覚える
   if (exp) { const d = exp.slice(0, 10); if (d !== P().tokenExp && /^\d{4}-\d{2}-\d{2}$/.test(d)) setP({tokenExp: d, tokenExpAuto: true}); }
   if (!r.ok) {
+    const body = (await r.text()).slice(0, 160);
     const hint = {401: "トークンが無効か期限切れです。作り直して設定に貼ってください", 403: "権限が足りません（Contents: 読み取り / Actions: 読み書き が付いているか確認）",
-                  404: "見つかりません"}[r.status] || (await r.text()).slice(0, 120);
-    const e = new Error(`GitHub ${r.status}: ${hint}`); e.status = r.status; throw e;
+                  404: "見つかりません"}[r.status] || body;
+    const e = new Error(`GitHub ${r.status}: ${hint}`); e.status = r.status; e.detail = body; throw e;
   }
   return r;
 }
@@ -142,7 +143,7 @@ async function load() {
   $("#reload").classList.add("spin"); status("読み込み中…");
   try {
     try { await api(""); } catch (e) {
-      if (e.status === 404) throw new Error(`リポジトリ「${cfg().repo}」にアクセスできません。①名前（owner/name）の綴り ②トークンの対象が、このリポジトリになっているか を確認してください`);
+      if (e.status === 404) throw new Error(`リポジトリ「${cfg().repo}」にアクセスできません（GitHub の返事: ${(e.detail || "").replace(/\s+/g, " ").slice(0, 100)}）。①名前の綴り ②トークンの対象がこのリポジトリか ③トークンの期限、を GitHub の Settings → Developer settings → Fine-grained tokens で確認してください`);
       throw e;
     }
     const [open, closed, morning, midday, summary, prices, perf, notes, lessons, u, act, bookM, bookC, chal] = await Promise.all([
@@ -1511,7 +1512,7 @@ function settings() {
     <input id="ll" inputmode="numeric" value="${esc(U().loss_limit || "")}" placeholder="例 30000"><button class="btn" id="llsave" style="width:100%;margin-top:10px">保存</button></div>
   <div class="card"><h2>「野村を開く」の行き先</h2><input id="nu" value="${esc(U().nomura_url || "")}" placeholder="${esc(nomuraUrl())}" autocapitalize="off">
     <div class="note">野村のアプリのリンクやサイトの URL。空なら野村ホームトレードのサイト。</div><button class="btn" id="nusave" style="width:100%;margin-top:10px">保存</button><div id="umsg"></div></div>
-  <div class="card"><h2>その他</h2><button class="btn" id="clr">表示用のキャッシュを消す</button><div class="note">アプリの版: v4（2026-12）</div></div>`;
+  <div class="card"><h2>その他</h2><button class="btn" id="clr">表示用のキャッシュを消す</button><div class="note">アプリの版: v4.1（2026-12）</div></div>`;
 }
 function bindSettings() {
   let plan = P().feePlan, size = P().size;
@@ -1628,7 +1629,15 @@ addEventListener("touchend", e => {
   const i = ROOT.indexOf(tab) + (dx < 0 ? 1 : -1);
   if (i >= 0 && i < ROOT.length) go(ROOT[i]);
 });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+// アプリの新しい版: 開き直したとき（前面に戻ったとき）に確かめ、入れ替わったら自動で読み直す
+if ("serviceWorker" in navigator) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => {
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) r.update().catch(() => {}); });
+  }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !reloaded) { reloaded = true; toast("新しい版にしました"); setTimeout(() => location.reload(), 600); } });
+}
 applyLook();
 if (!P().onboarded) { tab = "guide"; render(); }
 else if (!cfg().token || !cfg().repo) { tab = "settings"; render(); status("はじめに設定でリポジトリ名とトークンを入れてください"); }
