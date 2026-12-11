@@ -1,8 +1,8 @@
 :root{--bg:#f3f5f9;--card:#fff;--fg:#0f172a;--sub:#64748b;--line:#e5e9f0;--soft:#eef2f7;--acc:#2563eb;--acc-soft:#dbe7ff;--up:#16a34a;--up-soft:#dcfce7;--down:#dc2626;--down-soft:#fee2e2;--warn:#b45309;--warn-soft:#fef3c7;--nisa:#7c3aed;--nisa-soft:#ede9fe;--c1:#2563eb;--c2:#ea580c;--c3:#64748b;--c4:#16a34a;--shadow:0 1px 2px rgba(15,23,42,.06),0 4px 14px rgba(15,23,42,.05)}
 [hidden]{display:none!important}
 @media(prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#151e30;--fg:#eef2f7;--sub:#94a3b8;--line:#26324a;--soft:#1c273d;--acc:#60a5fa;--acc-soft:#1e3a66;--up:#4ade80;--up-soft:#14361f;--down:#f87171;--down-soft:#3d1a1a;--warn:#fbbf24;--warn-soft:#3a2c0b;--nisa:#a78bfa;--nisa-soft:#2b2150;--c1:#60a5fa;--c2:#fb923c;--c3:#94a3b8;--c4:#4ade80;--shadow:none}}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{-webkit-text-size-adjust:100%}
+*{touch-action:manipulation;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{touch-action:manipulation;-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif;padding-bottom:calc(72px + env(safe-area-inset-bottom));font-feature-settings:"palt"}
 button{font:inherit;color:inherit;cursor:pointer}
 header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px 16px;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:saturate(1.6) blur(14px);-webkit-backdrop-filter:saturate(1.6) blur(14px);border-bottom:1px solid var(--line)}

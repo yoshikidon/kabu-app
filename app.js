@@ -1646,3 +1646,7 @@ else {
   if (!routeFromHash()) { if (D.at) render(); else $("#view").innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>'; }
   load();
 }
+
+// 拡大禁止（ピンチ・ダブルタップ）
+["gesturestart","gesturechange","gestureend"].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+let _lt = 0; document.addEventListener("touchend", e => { const n = Date.now(); if (n - _lt < 350) e.preventDefault(); _lt = n; }, {passive: false});
