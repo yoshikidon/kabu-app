@@ -538,7 +538,9 @@ function alerts() {
   if (qn) out.push(`<div class="alert info tap" data-flush="1"><b>📡 送信待ち ${qn}件</b><span>電波が戻ったら自動で送ります（タップで今すぐ）</span></div>`);
   const un = os.filter(o => fillOf(o) && !isRegistered(o) && !dropped(o));
   if (un.length) out.push(`<div class="alert bad tap" data-go="orders"><b>✅ 約定したはず ${un.length}件</b><span>${un.map(o => `${o.side === "buy" ? "買い" : "売り"} ${esc(nameOf(o.ticker))}`).join("、")}。登録が無いと翌朝の予想がずれます → 登録</span></div>`);
-  if (os.length) out.push(`<div class="alert info tap" data-go="orders"><b>📋 今日の注文 ${os.length}件</b><span>${os.map(o => `${o.side === "buy" ? "買い" : "売り"} ${esc(nameOf(o.ticker))}（${OST[ostOf(o)]}）`).join("、")}</span></div>`);
+  const act = os.filter(o => !dropped(o));
+  if (act.length) out.push(`<div class="alert info tap" data-go="orders"><b>📋 今日の注文 ${act.length}件</b><span>${act.map(o => `${o.side === "buy" ? "買い" : "売り"} ${esc(nameOf(o.ticker))}（${OST[ostOf(o)]}）`).join("、")}</span></div>`);
+  else if (os.length) out.push(`<div class="alert ok"><b>🙅 今日の注文は全て見送り</b><span>通知はありません。</span></div>`);
   else if (D.morning?.date === t) out.push(`<div class="alert ok"><b>🧘 今日は注文なし</b><span>AI の判断は「何もしない」です。</span></div>`);
   if (isWeekday() && D.morning && D.morning.date < t && (hr > 8 || (hr === 8 && nowJ().getUTCMinutes() > 15)))
     out.push(`<div class="alert tap" data-go="status"><b>⏳ 今朝の予想がまだ</b><span>最新は ${esc(D.morning.date)}。実行状況を確認 →</span></div>`);
@@ -832,7 +834,6 @@ function holdings() {
     return `<div class="lot">${head}
       <div class="pl"><span><span class="mid">${px(v.q.price)}</span> ${v.q.prev ? `<span class="${cls(v.q.price - v.q.prev)} sub">${pct((v.q.price / v.q.prev - 1) * 100)}</span>` : ""}<br><span class="sub xs">${esc(v.q.at)}</span></span>
         <span style="text-align:right"><b class="${cls(e.pre)} mid">${pm(e.pre)}円</b><br><span class="${cls(e.pre)} sub">${pct(e.pct, 2)}・手数料込み</span></span></div>
-      ${spark(v.q.hist?.slice(-40), l.buy_price, lv.stop, lv.take_profit)}
       ${levelBar(v.q.price, lv.stop, lv.take_profit, l.buy_price)}
       ${protectTip(v, lv)}
       <details><summary>内訳を見る</summary><div class="grid2">
@@ -842,7 +843,7 @@ function holdings() {
         <div><span>税（${v.acc === "nisa" ? "非課税" : P().taxRate + "%"}）</span><b class="num">${yen(e.tax)}円</b></div><div><span>税引後</span><b class="${cls(e.net)} num">${pm(e.net)}円</b></div>
         <div><span>損益分岐 ${qm("be")}</span><b class="num">${px(breakEven(l.buy_price, l.shares, v.acc, l.buy_fee))}</b></div>
         <div><span>配当（年・見込み）</span><b class="num">${dy ? `${yen(D.prices.prices[l.ticker].div_annual * l.shares)}円（${dy.toFixed(1)}%）` : "—"}</b></div>
-      </div>${l.note ? `<div class="note">メモ: ${esc(l.note)}</div>` : ""}<div class="note xs">id ${esc(l.id)}</div></details>
+      </div>${l.note ? `<div class="note">メモ: ${esc(l.note)}</div>` : ""}</details>
       ${btns}</div>`;
   }).join("");
   const accRows = pf.byAcc.map(x => `<div class="row"><span>${accBadge(x.a)}</span><span class="num">${yen(x.value)}円　<b class="${cls(x.pre)}">${pm(x.pre)}円</b></span></div>`).join("");
@@ -857,9 +858,9 @@ function holdings() {
     <div class="kpis" style="margin-top:10px"><div class="kpi"><span>評価額</span><b>${yen(pf.value)}円</b></div><div class="kpi"><span>今日</span><b class="${cls(pf.day)}">${pm(pf.day)}円</b></div>
       <div class="kpi"><span>税引後</span><b class="${cls(pf.net)}">${pm(pf.net)}円</b></div>${divEst ? `<div class="kpi"><span>配当（年・見込み）</span><b>${yen(divEst)}円</b></div>` : ""}</div>
     <div class="note" style="color:rgba(255,255,255,.75)">値の時点 ${esc(D.prices?.updated_at || "予想ファイルの値")}。場中は30分ごと（約20分遅れ）に自動更新。${pf.priced < (D.open || []).length ? `${(D.open || []).length - pf.priced}件は値なし。` : ""}</div></div>
-  ${holdSummary()}${allocCard()}
+  ${holdSummary()}
   ${accRows ? `<div class="card tight"><h2>口座別</h2>${accRows}</div>` : ""}
-  <div class="card"><h2><span>ロットごとの詳細</span><span class="sub xs">グラフ: 灰=取得 赤=損切り 緑=利確</span></h2>${lots || '<div class="empty">保有はありません</div>'}
+  <div class="card"><h2><span>ロットごとの詳細</span><span class="sub xs">帯: 赤=損切り 緑=利確 ●=今の値</span></h2>${lots || '<div class="empty">保有はありません</div>'}
     ${(D.open || []).length ? '<button class="primary" id="rq">↻ 現在値を更新</button><div id="rqmsg"></div>' : ""}</div>
   ${secs.length ? `<div class="card"><h2><span>業種の偏り ${qm("sector")}</span><span class="sub xs tap" data-go="sectors">業種を直す ›</span></h2>${donut(secs)}
     ${topSec > 50 ? `<div class="alert" style="margin-bottom:0"><b>⚠️ ${esc(secs[0].label)} に ${topSec.toFixed(0)}%</b><span>同じ業種は一緒に動きやすいです。新しい買いは別の業種を優先しましょう。</span></div>` : ""}</div>` : ""}
@@ -1638,7 +1639,7 @@ function render() {
   $("#fab").hidden = !["home", "holdings"].includes(tab);
   const rootOf = (t => t === "analysis" ? "assets" : t)(ROOT.includes(tab) ? tab : (stack.find(([t]) => ROOT.includes(t)) || [""])[0]);
   $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === rootOf));
-  const os = allOrders().filter(o => ostOf(o) !== "filled" && ostOf(o) !== "none"), bd = $("#badge"); bd.hidden = !os.length; bd.textContent = os.length;
+  const os = allOrders().filter(o => ostOf(o) !== "filled" && !dropped(o)), bd = $("#badge"); bd.hidden = !os.length; bd.textContent = os.length;
   $("#eye").classList.toggle("on", P().hide);
   const bad = $("#status").className === "err" ? `<div class="alert bad">${esc($("#status").textContent)}</div>` : "";
   try { $("#view").innerHTML = (["settings", "guide"].includes(tab) ? "" : bad) + VIEWS[tab](); }
