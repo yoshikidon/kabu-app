@@ -2,8 +2,8 @@
 [hidden]{display:none!important}
 @media(prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#151e30;--fg:#eef2f7;--sub:#94a3b8;--line:#26324a;--soft:#1c273d;--acc:#60a5fa;--acc-soft:#1e3a66;--up:#4ade80;--up-soft:#14361f;--down:#f87171;--down-soft:#3d1a1a;--warn:#fbbf24;--warn-soft:#3a2c0b;--nisa:#a78bfa;--nisa-soft:#2b2150;--c1:#60a5fa;--c2:#fb923c;--c3:#94a3b8;--c4:#4ade80;--shadow:none}}
 *{touch-action:manipulation;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{touch-action:manipulation;-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif;padding-bottom:calc(72px + env(safe-area-inset-bottom));font-feature-settings:"palt"}
+html{touch-action:manipulation;-webkit-text-size-adjust:100%;min-height:100%;min-height:-webkit-fill-available}
+body{margin:0;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif;padding-bottom:calc(72px + env(safe-area-inset-bottom));font-feature-settings:"palt"}
 button{font:inherit;color:inherit;cursor:pointer}
 header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px 16px;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:saturate(1.6) blur(14px);-webkit-backdrop-filter:saturate(1.6) blur(14px);border-bottom:1px solid var(--line)}
 h1{font-size:21px;margin:0;flex:1;letter-spacing:.02em}
