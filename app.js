@@ -29,11 +29,9 @@ const LSJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; }
 const LSS = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
 // 設定（端末ごと）。既定は野村のオンライン専用支店のオンライン注文
-const HOME_CARDS = [["todo", "今日やること"], ["alerts", "お知らせ"], ["nisa", "NISA 枠"], ["cash", "現金・買付余力"], ["view", "AI の相場観"],
-                    ["chart", "資産の推移"], ["events", "近い予定"], ["ai", "AI の成績"]];
 const PREF0 = {feePlan: "online", feeRate: 1.1, feeMin: 550, nisaFree: false, taxRate: 20.315, nisaFirst: true,
                nisaUsedOutside: 0, nisaLifeOutside: 0, nearPct: 2, capital: 3000000, hide: false, size: "m", compact: false,
-               home: HOME_CARDS.map(([k]) => k), tokenExp: "", onboarded: false, riskPct: 1};
+               tokenExp: "", onboarded: false, riskPct: 1};
 const P = () => ({...PREF0, ...LSJ("prefs", {})});
 const setP = o => { LSS("prefs", {...P(), ...o}); applyLook(); };
 const ACC = {tokutei: "特定", nisa: "NISA", ippan: "一般"};
@@ -104,7 +102,7 @@ function nisaAdvice(cost, price, o) {
 }
 
 // ───────────── GitHub API ─────────────
-let tab = "home", sub = null, D = {open: [], closed: []};   // D: 取得したデータ
+let tab = "orders", sub = null, D = {open: [], closed: []};   // D: 取得したデータ
 const LZ = {};   // 画面を開いたときに読むデータ（検証・改善ログ・質問・通知・実行状況）
 function status(msg, err) { const s = $("#status"); s.textContent = msg || ""; s.className = err ? "err" : ""; }
 let toastT;
@@ -151,12 +149,12 @@ async function load() {
       if (e.status === 404) throw new Error(`リポジトリ「${cfg().repo}」にアクセスできません（GitHub の返事: ${(e.detail || "").replace(/\s+/g, " ").slice(0, 100)}）。①名前の綴り ②トークンの対象がこのリポジトリか ③トークンの期限、を GitHub の Settings → Developer settings → Fine-grained tokens で確認してください`);
       throw e;
     }
-    const [open, closed, morning, midday, summary, prices, perf, notes, lessons, u, act, bookM, bookC, chal] = await Promise.all([
+    const [open, closed, morning, midday, calls, prices, perf, notes, lessons, u, act, bookM, bookC, chal] = await Promise.all([
       safe(() => json("data/positions/open.json"), []),
       safe(() => json("data/positions/closed.json"), []),
       safe(() => latest("data/trade/main/forecasts"), null),
       safe(() => latest("data/trade/main/midday"), null),
-      safe(() => json("data/performance/forecast_summary.json"), null),
+      safe(() => json("data/trade/calls.json"), null),   // AI の買い・売りの判断すべての結果（src/trade/calls.py）
       safe(() => json("prices.json?ref=prices"), null),   // 現在値（watch.yml などが専用ブランチ prices に置く）
       safe(() => json("data/trade/performance.json"), null),
       safe(() => json("data/trade/notes.json"), {}),
@@ -167,7 +165,7 @@ async function load() {
       safe(async () => (await json("data/trade/challenger/book.json")).equity, []),
       safe(() => json("data/trade/challenger.json"), null),
     ]);
-    D = {open, closed, morning, midday, summary, prices, perf, notes, lessons, U: u, act, bookM, bookC, chal, at: new Date()};
+    D = {open, closed, morning, midday, calls, prices, perf, notes, lessons, U: u, act, bookM, bookC, chal, at: new Date()};
     try { localStorage.setItem("cache", JSON.stringify(D)); } catch {}
     status(`更新 ${D.at.toLocaleTimeString("ja-JP", {hour: "2-digit", minute: "2-digit"})}`);
     for (const k in LZ) delete LZ[k];
@@ -381,6 +379,10 @@ const TERMS = {
   alloc: ["資産の内訳", "銘柄ごとの評価額と現金の割合。現金は、登録した残高があればそれ、なければ設定の運用資金から計算した目安。"],
   assetv: ["評価額と取得額", "取得額は今持っている株を買った代金、評価額は今の値段での価値。差が含み損益（手数料を引く前）。"],
   realized: ["確定損益", "売って確定した損益の累計。売るとその分は取得額・評価額から外れ、確定損益に移る。合計（含み＋確定）が実際の増減。"],
+  call: ["当たり・外れの決め方", "AI が「買い」「売り」と言った日の寄付（昼の判断は前場の終値）から、その日を1日目とした5営業日目の終値までの値動きで決める。買いは上がれば当たり、売りは下がれば当たり。あなたが実際に売買したかどうかは関係なく、全部数える。"],
+  base5: ["全銘柄の平均", "同じ日に AI が予想した全銘柄を、同じ期間持った場合の平均。買いはこれより高く、売りはこれより低ければ、AI の選び方に意味がある（相場全体が上がっただけ、と区別するため）。"],
+  sim: ["注文どおりに買っていたら", "AI の買い注文を全部入れ、損切り・利確・5営業日目の終値のうち早いもので売った場合の損益（手数料込みの見積り）。指値に届かなかったものは入らない。"],
+  diropen: ["寄付から見た方向", "予想した終値が、その日の寄付より上か下かを当てた割合。朝の時点で分かる夜間の値動きを除くので、実際の売買で取れる分に近い。50% が当てずっぽう。"],
   origin: ["AI どおり / 自分の判断", "登録のときに選ぶ。どちらの判断が儲かったかを分析で比べられる。"],
 };
 const qm = k => `<button class="q" data-term="${k}" aria-label="${esc(TERMS[k]?.[0] || k)}の説明">?</button>`;
@@ -505,7 +507,7 @@ function rangeViz(r, ref, label, actual) {
     <div class="barlbl"><span>${px(r.lo)}</span><span>50%の確率でこの範囲</span><span>${px(r.hi)}</span></div></div>`;
 }
 
-// ───────────── ホーム ─────────────
+// ───────────── 今日やること・お知らせ（注文タブの先頭） ─────────────
 const isWeekday = () => { const w = nowJ().getUTCDay(); return w >= 1 && w <= 5; };
 function todos() {   // 今日やること（自動で済みになるものと、手でチェックするもの）
   const t = todayJ(), hm = hmJ(), os = allOrders(), out = [];
@@ -515,17 +517,17 @@ function todos() {   // 今日やること（自動で済みになるものと�
     return out;
   }
   if (D.morning?.date === t) {
-    out.push(os.some(o => o.when === "朝") ? {k: "am", t: `朝の注文 ${os.filter(o => o.when === "朝").length}件 を確認（9:00 まで）`, go: "orders",
+    out.push(os.some(o => o.when === "朝") ? {k: "am", t: `朝の注文 ${os.filter(o => o.when === "朝").length}件 を確認（9:00 まで）`,
       auto: os.filter(o => o.when === "朝").every(o => ostOf(o) !== "todo" || fillOf(o))} : {k: "am", t: "朝の指示を確認（今日は注文なし）", auto: true});
   } else out.push({k: "am", t: "朝の指示を待つ（7:30 ごろ届く）", auto: false});
-  if (hm >= "11:40") out.push(D.midday?.date === t ? {k: "pm", t: "昼の指示を確認（12:25 まで）", go: "orders",
+  if (hm >= "11:40") out.push(D.midday?.date === t ? {k: "pm", t: "昼の指示を確認（12:25 まで）",
     auto: !((D.midday.orders || []).length + (D.midday.cancels || []).length + (D.midday.changes || []).length) || os.filter(o => o.when === "昼").every(o => ostOf(o) !== "todo")} : {k: "pm", t: "昼の指示を待つ（11:40 ごろ）"});
   if (os.length && hm >= "09:00") {
     const un = os.filter(o => fillOf(o) && !isRegistered(o) && !dropped(o));
-    out.push({k: "fill", t: un.length ? `約定したはずの ${un.length}件 を登録` : "約定を確認して登録", go: "orders", auto: !un.length && os.every(o => isRegistered(o) || dropped(o) || (hm >= "15:40" && !fillOf(o)))});
+    out.push({k: "fill", t: un.length ? `約定したはずの ${un.length}件 を登録` : "約定を確認して登録", auto: !un.length && os.every(o => isRegistered(o) || dropped(o) || (hm >= "15:40" && !fillOf(o)))});
   }
   if ((D.open || []).length && [D.morning, D.midday].some(d => d?.date === t && (d.updates || []).length))
-    out.push({k: "lv", t: "保有株の逆指値・利確を、最新の値に直す", go: "orders"});
+    out.push({k: "lv", t: "保有株の逆指値・利確を、最新の値に直す（下の「保有株の逆指値・利確」）"});
   if (hm >= "16:40") out.push({k: "ver", t: "今日の答え合わせを見る", go: "verify"});
   return out;
 }
@@ -537,37 +539,37 @@ function todoCard() {
     ${items.map(i => { const d = i.auto || chk[i.k]; return `<div class="todo ${d ? "done" : ""}"><button class="ck" data-chk="${i.k}" ${i.auto ? "disabled" : ""} aria-label="済み">${d ? "✓" : ""}</button>
       <span class="${i.go ? "tap" : ""}" ${i.go ? `data-go="${i.go}"` : ""}>${esc(i.t)}${i.go ? ' <span class="chev">›</span>' : ""}</span></div>`; }).join("")}</div>`;
 }
-function alerts() {
-  const out = [], t = todayJ(), hr = nowJ().getUTCHours(), near = +P().nearPct || 2, os = allOrders();
-  const qn = LSJ("queue", []).length;
+function alerts() {   // 注文タブの先頭に出すお知らせ（注文ごとの状態は注文カードに、保有株の分は保有タブに出す）
+  const out = [], t = todayJ(), hr = nowJ().getUTCHours(), qn = LSJ("queue", []).length;
   if (qn) out.push(`<div class="alert info tap" data-flush="1"><b>📡 送信待ち ${qn}件</b><span>電波が戻ったら自動で送ります（タップで今すぐ）</span></div>`);
-  const un = os.filter(o => fillOf(o) && !isRegistered(o) && !dropped(o));
-  if (un.length) out.push(`<div class="alert bad tap" data-go="orders"><b>✅ 約定したはず ${un.length}件</b><span>${un.map(o => `${o.side === "buy" ? "買い" : "売り"} ${esc(nameOf(o.ticker))}`).join("、")}。登録が無いと翌朝の予想がずれます → 登録</span></div>`);
-  const act = os.filter(o => !dropped(o));
-  if (act.length) out.push(`<div class="alert info tap" data-go="orders"><b>📋 今日の注文 ${act.length}件</b><span>${act.map(o => `${o.side === "buy" ? "買い" : "売り"} ${esc(nameOf(o.ticker))}（${OST[ostOf(o)]}）`).join("、")}</span></div>`);
-  else if (os.length) out.push(`<div class="alert ok"><b>🙅 今日の注文は全て見送り</b><span>通知はありません。</span></div>`);
-  else if (D.morning?.date === t) out.push(`<div class="alert ok"><b>🧘 今日は注文なし</b><span>AI の判断は「何もしない」です。</span></div>`);
   if (isWeekday() && D.morning && D.morning.date < t && (hr > 8 || (hr === 8 && nowJ().getUTCMinutes() > 15)))
     out.push(`<div class="alert tap" data-go="status"><b>⏳ 今朝の予想がまだ</b><span>最新は ${esc(D.morning.date)}。実行状況を確認 →</span></div>`);
+  const ha = holdAlerts();
+  if (ha.length) out.push(`<div class="alert ${ha.some(a => a.bad) ? "bad" : ""} tap" data-go="holdings"><b>💼 保有株のお知らせ ${ha.length}件</b><span>${uniq(ha.map(a => a.t)).join("・")} → 保有タブで確認</span></div>`);
   const ml = monthLoss();
   if (ml.over) out.push(`<div class="alert bad"><b>🛑 今月の損失が上限を超えました</b><span>今月 ${pm(ml.v)}円（上限 ${yen(ml.lim)}円）。今月は新しい買いを休みましょう。</span></div>`);
   else if (ml.near) out.push(`<div class="alert"><b>⚠️ 今月の損失が上限に近い</b><span>今月 ${pm(ml.v)}円（上限 ${yen(ml.lim)}円）</span></div>`);
-  for (const v of portfolio().vs) {
-    if (!v.q) continue;
-    const lv = levelsOf(v.l.ticker), p = v.q.price, nm = esc(v.l.name);
-    if (lv.stop && p <= lv.stop) out.push(`<div class="alert bad"><b>🛑 損切りライン割れ</b><span>${nm} ${px(p)}（損切り ${px(lv.stop)}）。逆指値が入っているか確認。</span></div>`);
-    else if (lv.stop && p <= lv.stop * (1 + near / 100)) out.push(`<div class="alert"><b>⚠️ 損切りに接近</b><span>${nm} ${px(p)}（損切り ${px(lv.stop)} まで ${pct((lv.stop / p - 1) * 100)}）</span></div>`);
-    if (lv.take_profit && p >= lv.take_profit) out.push(`<div class="alert ok"><b>🎯 利確ライン到達</b><span>${nm} ${px(p)}（利確 ${px(lv.take_profit)}）</span></div>`);
-    else if (lv.take_profit && p >= lv.take_profit * (1 - near / 100)) out.push(`<div class="alert ok"><b>📈 利確に接近</b><span>${nm} ${px(p)}（利確 ${px(lv.take_profit)} まで ${pct((lv.take_profit / p - 1) * 100)}）</span></div>`);
-    const ai = aiOf(v.l.ticker);
-    if (ai?.action === "sell") out.push(`<div class="alert bad tap" data-stock="${esc(v.l.ticker)}"><b>🔻 AI は売り判断</b><span>${nm}（${ai.when}）→ 詳細</span></div>`);
-  }
-  const held = new Set((D.open || []).map(l => l.ticker));
-  for (const e of (D.prices?.events || []).filter(e => e.kind === "earnings" && held.has(e.ticker) && days(t, e.date) >= 0 && days(t, e.date) <= 5))
-    out.push(`<div class="alert tap" data-go="events"><b>📅 保有株の決算が近い</b><span>${esc(e.name)}（${esc(e.date.slice(5))}）。決算をまたぐと大きく動くことがあります。</span></div>`);
   const ex = P().tokenExp;
   if (ex && days(t, ex) <= 14) out.push(`<div class="alert ${days(t, ex) <= 3 ? "bad" : ""} tap" data-go="settings"><b>🔑 トークンの期限が近い</b><span>${esc(ex)} に切れます（あと ${Math.max(0, days(t, ex))}日）。GitHub で作り直して設定に貼ってください。</span></div>`);
   return out.join("");
+}
+function holdAlerts() {   // 保有株の損切り・利確への接近、AI の売り判断、決算 → [{t, bad, html}]
+  const out = [], t = todayJ(), near = +P().nearPct || 2, seen = new Set();
+  const add = (cl, ttl, icon, body, attr = "") => out.push({t: ttl, bad: cl === "bad", html: `<div class="alert ${cl} ${attr ? "tap" : ""}" ${attr}><b>${icon} ${ttl}</b><span>${body}</span></div>`});
+  for (const v of portfolio().vs) {
+    if (!v.q || seen.has(v.l.ticker)) continue;   // 同じ銘柄を何回かに分けて買っていても1回だけ
+    seen.add(v.l.ticker);
+    const lv = levelsOf(v.l.ticker), p = v.q.price, nm = esc(v.l.name), ai = aiOf(v.l.ticker);
+    if (lv.stop && p <= lv.stop) add("bad", "損切りライン割れ", "🛑", `${nm} ${px(p)}（損切り ${px(lv.stop)}）。逆指値が入っているか確認。`);
+    else if (lv.stop && p <= lv.stop * (1 + near / 100)) add("", "損切りに接近", "⚠️", `${nm} ${px(p)}（損切り ${px(lv.stop)} まで ${pct((lv.stop / p - 1) * 100)}）`);
+    if (lv.take_profit && p >= lv.take_profit) add("ok", "利確ライン到達", "🎯", `${nm} ${px(p)}（利確 ${px(lv.take_profit)}）`);
+    else if (lv.take_profit && p >= lv.take_profit * (1 - near / 100)) add("ok", "利確に接近", "📈", `${nm} ${px(p)}（利確 ${px(lv.take_profit)} まで ${pct((lv.take_profit / p - 1) * 100)}）`);
+    if (ai?.action === "sell") add("bad", "AI は売り判断", "🔻", `${nm}（${ai.when}）→ 詳細`, `data-stock="${esc(v.l.ticker)}"`);
+  }
+  const held = new Set((D.open || []).map(l => l.ticker));
+  for (const e of (D.prices?.events || []).filter(e => e.kind === "earnings" && held.has(e.ticker) && days(t, e.date) >= 0 && days(t, e.date) <= 5))
+    add("", "保有株の決算が近い", "📅", `${esc(e.name)}（${esc(e.date.slice(5))}）。決算をまたぐと大きく動くことがあります。`, 'data-go="events"');
+  return out;
 }
 function nisaCard(full) {
   const n = nisa(), r = n.usedYear / NISA_YEAR * 100, mo = +todayJ().slice(5, 7);
@@ -578,30 +580,16 @@ function nisaCard(full) {
     ${mo === 12 && n.yearLeft > 0 ? `<div class="alert info" style="margin-bottom:0"><b>💡 年内で枠が終わります</b><span>今年の残り ${man(n.yearLeft)}円 は来年に繰り越せません。長く持つ株・高配当の株の買いは NISA を優先しましょう。</span></div>` : ""}
     ${full ? `<div class="note">・成長投資枠は年240万円・生涯1,200万円（簿価）。売ると、その簿価分の生涯枠は翌年に戻ります（年の枠は戻りません）。<br>・短期の売買に使うと枠を早く消費します。NISA の損失は他の口座の利益と相殺できません。<br>・アプリ外で使った枠は設定で入れられます。</div>` : ""}</div>`;
 }
-function cashCard() {
-  const m = money();
-  if (m.cash == null) return `<div class="card tap" data-go="cash"><h2><span>現金・買付余力</span><span class="chev">›</span></h2><div class="sub">現金の残高を一度登録すると、買付余力・総資産・資産の推移（TOPIX との比較）が出ます。</div></div>`;
-  return `<div class="card tap" data-go="cash"><h2><span>現金・買付余力 ${qm("power")}</span><span class="chev">›</span></h2><div class="kpis">
-    <div class="kpi"><span>現金（推定）</span><b>${yen(m.cash)}円</b></div><div class="kpi"><span>買付余力</span><b class="${m.power < 0 ? "down" : ""}">${yen(m.power)}円</b></div>
-    <div class="kpi"><span>株の割合</span><b>${m.total ? (m.pf.value / m.total * 100).toFixed(0) : 0}%</b></div>
-    ${m.top ? `<div class="kpi"><span>一番多い銘柄</span><b class="${m.top.pct > 40 ? "warn" : ""}">${esc(nameOf(m.top.tk).slice(0, 6))} ${m.top.pct.toFixed(0)}%</b></div>` : ""}</div>
-    ${m.top?.pct > 40 ? '<div class="note warn">1銘柄に資産の4割以上が集中しています。</div>' : ""}</div>`;
-}
-function eqSeries() {   // 実際の口座の推移（%・TOPIX と AI 口座と比べる）。現金が無ければ損益（円）
-  const rows = cut(D.act || [], RANGES.eq);
-  if (rows.length < 2) return {html: '<div class="empty">毎夕の検証のあとに、実際の口座の記録が1日ずつ増えます。</div>'};
-  const dates = rows.map(r => r.date), r0 = rows[0];
-  if (rows.every(r => r.equity != null) && r0.equity > 0) {
-    const ret = rows.map(r => ((r.equity - r.flows) - (r0.equity - r0.flows)) / r0.equity * 100);
-    const tpx = rows.map(r => r.topix && r0.topix ? (r.topix / r0.topix - 1) * 100 : null);
-    const bm = Object.fromEntries((D.bookM || []).map(x => [x.date, x.equity])), b0 = bm[dates.find(d => bm[d])];
-    const ai = dates.map(d => bm[d] && b0 ? (bm[d] / b0 - 1) * 100 : null);
-    return {html: lineChart(dates, [{name: "口座", color: "--c1", vals: ret, bold: true}, {name: "TOPIX", color: "--c3", vals: tpx}, ...(ai.some(v => v != null) ? [{name: "AI 口座（紙上）", color: "--c2", vals: ai}] : [])],
-      {range: {key: "eq", cur: RANGES.eq, opts: RANGE_OPTS}}), unit: "%"};
-  }
-  const pl = rows.map(r => r.realized + r.unreal - (r0.realized + r0.unreal));
-  return {html: lineChart(dates, [{name: "損益（手数料込み）", color: "--c1", vals: pl, bold: true}], {unit: "円", range: {key: "eq", cur: RANGES.eq, opts: RANGE_OPTS}})
-    + '<div class="note">現金を登録すると、TOPIX と比べた%のグラフになります。</div>'};
+function vsCard() {   // 実際の口座と TOPIX・AI 口座（紙上）の比較（%）。現金の登録が要る
+  const rows = cut(D.act || [], RANGES.eq), r0 = rows[0], wrap = h => `<div class="card"><h2><span>TOPIX・AI 口座との比較 ${qm("equity")}</span></h2>${h}</div>`;
+  if (rows.length < 2 && RANGES.eq === "all") return wrap('<div class="empty">毎夕の検証のあとに、実際の口座の記録が1日ずつ増えます。</div>');
+  if (rows.some(r => r.equity == null) || !(r0?.equity > 0)) return wrap(U().cash?.date ? '<div class="empty">次の夕方の検証のあとに出ます。</div>' : '<div class="sub tap" data-go="cash">現金の残高を一度登録すると、あなたの口座の増減を TOPIX や AI の口座と%で比べられます ›</div>');
+  const dates = rows.map(r => r.date), ret = rows.map(r => ((r.equity - r.flows) - (r0.equity - r0.flows)) / r0.equity * 100);
+  const tpx = rows.map(r => r.topix && r0.topix ? (r.topix / r0.topix - 1) * 100 : null);
+  const bm = Object.fromEntries((D.bookM || []).map(x => [x.date, x.equity])), b0 = bm[dates.find(d => bm[d])];
+  const ai = dates.map(d => bm[d] && b0 ? (bm[d] / b0 - 1) * 100 : null);
+  return wrap(lineChart(dates, [{name: "口座", color: "--c1", vals: ret, bold: true}, {name: "TOPIX", color: "--c3", vals: tpx}, ...(ai.some(v => v != null) ? [{name: "AI 口座（紙上）", color: "--c2", vals: ai}] : [])],
+    {range: {key: "eq", cur: RANGES.eq, opts: RANGE_OPTS}}));
 }
 function eventsCard() {
   const t = todayJ(), ev = (D.prices?.events || []).filter(e => days(t, e.date) >= 0 && days(t, e.date) <= 10).slice(0, 5);
@@ -611,33 +599,9 @@ function eventsCard() {
 const WD = "日月火水木金土";
 const evRow = e => { const d = new Date(e.date + "T00:00:00Z"), n = days(todayJ(), e.date);
   return `<div class="row"><span class="sub num" style="flex:0 0 78px">${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WD[d.getUTCDay()]}）</span><span style="flex:1;text-align:left">${e.kind === "earnings" ? "📊 " : e.kind === "dividend" ? "💴 " : ""}${esc(e.name)}</span><span class="sub xs">${n === 0 ? "今日" : n === 1 ? "明日" : `${n}日後`}</span></div>`; };
-function home() {
-  const m = money(), pf = m.pf, y = todayJ().slice(0, 4);
-  const cy = (D.closed || []).filter(c => String(c.sell_date).startsWith(y)).map(closedView);
-  const rz = sum(cy, c => c.e.pre), rzTax = sum(cy, c => c.e.tax);
+function viewCard() {
   const mv = isNewer(D.midday, D.morning) ? D.midday : D.morning;
-  const s = D.summary?.overall?.h1, bk = D.perf?.main?.book;
-  const hero = `<div class="card hero"><h2>${m.total != null ? "総資産（保有 + 現金）" : "保有の評価額"}</h2>
-    <div class="big">${yen(m.total ?? pf.value)}<span style="font-size:16px"> 円</span></div>
-    <div class="sub">含み損益（手数料込み）${qm("pre")} <b class="${cls(pf.pre)}">${pm(pf.pre)}円（${pct(pf.cost ? pf.pre / pf.cost * 100 : 0, 2)}）</b></div>
-    <div class="kpis" style="margin-top:12px">
-      <div class="kpi"><span>今日の損益</span><b class="${cls(pf.day)}">${pm(pf.day)}円</b></div>
-      <div class="kpi"><span>${y}年の実現損益</span><b class="${cls(rz)}">${pm(rz)}円</b></div>
-      <div class="kpi"><span>税引後の含み損益</span><b class="${cls(pf.net)}">${pm(pf.net)}円</b></div>
-      <div class="kpi"><span>${m.total != null ? "保有の評価額" : "保有"}</span><b>${m.total != null ? `${yen(pf.value)}円` : `${(D.open || []).length} ロット`}</b></div>
-    </div>
-    <div class="note" style="color:rgba(255,255,255,.75)">値の時点 ${esc(D.prices?.updated_at || "予想ファイルの値")}・手数料は${P().feePlan === "online" ? "野村オンラインの表" : "設定の料率"}で見積り${rzTax ? `・今年の税の目安 ${yen(rzTax)}円` : ""}</div></div>`;
-  const cards = {
-    todo: todoCard, alerts, nisa: () => nisaCard(false), cash: cashCard,
-    view: () => mv?.market_view ? `<div class="card"><h2><span>AI の相場観（${mv === D.midday ? "昼" : "朝"} ${esc(mv.date)}）</span></h2><div style="font-size:14px">${esc(mv.market_view)}</div></div>` : "",
-    chart: () => `<div class="card"><h2><span>資産の推移 ${qm("equity")}</span><span class="sub xs tap" data-go="assets">内訳・銘柄別 ›</span></h2>${eqSeries().html}</div>`,
-    events: eventsCard,
-    ai: () => `<div class="card tap" data-go="analysis"><h2><span>AI の成績</span><span class="chev">›</span></h2><div class="kpis">
-      ${s ? `<div class="kpi"><span>方向の的中（当日）</span><b>${(s.direction_rate * 100).toFixed(0)}%</b></div>` : ""}
-      ${bk ? `<div class="kpi"><span>AI 口座（紙上）損益</span><b class="${cls(bk.pnl)}">${pm(bk.pnl)}円</b></div><div class="kpi"><span>勝率</span><b>${bk.win_rate != null ? (bk.win_rate * 100).toFixed(0) + "%" : "—"}</b></div>` : ""}
-    </div></div>`,
-  };
-  return hero + P().home.map(k => cards[k]?.() || "").join("") + `<div class="note center tap" data-go="homeedit">ホームに出すものを選ぶ ›</div>`;
+  return mv?.market_view ? `<div class="card"><h2><span>AI の相場観（${mv === D.midday ? "昼" : "朝"} ${esc(mv.date)}）</span></h2><div style="font-size:14px">${esc(mv.market_view)}</div></div>` : "";
 }
 
 // ───────────── 注文 ─────────────
@@ -693,10 +657,11 @@ function orderCard(o, i) {
 }
 function orders() {
   const os = allOrders(), parts = [], t = todayJ();
-  if (!D.morning) return '<div class="empty">まだ指示がありません</div>';
+  parts.push(todoCard(), alerts());
+  if (!D.morning) return parts.join("") + '<div class="empty">まだ指示がありません</div>';
   parts.push(`<div class="card tight"><div class="otitle"><span><b>${esc(t.slice(5).replace("-", "/"))}</b> の注文</span><span class="sub">朝 ${esc(D.morning?.date || "—")}${D.midday ? ` ／ 昼 ${esc(D.midday.date)}` : ""}</span></div>
     <div class="note" style="margin-top:4px">注文ごとに「約定した（登録）」か「自分の判断で見送り」を押してください。指値に届かず約定しなかったときは、見送りを押さなくても大丈夫です。</div></div>`);
-  parts.push(os.length ? os.map(orderCard).join("") : `<div class="card empty">🧘 今日の注文はありません（何もしない）</div>`);
+  parts.push(os.length ? os.map(orderCard).join("") : `<div class="card empty">${D.morning.date === t ? "🧘 今日の注文はありません（何もしない）" : isWeekday() ? "今日の指示はまだ届いていません（朝 7:30 ごろ）" : "今日はお休みです（注文なし）"}</div>`);
   const md = D.midday?.date === t ? D.midday : null;
   const ch = [...(md?.cancels || []).map(c => `<div class="row"><span>${esc(nameOf(c.ticker))}</span><span class="badge b-warn">朝の${c.side === "buy" ? "買い" : "売り"}を取り消し</span></div>`),
               ...(md?.changes || []).map(c => `<div class="row"><span>${esc(nameOf(c.ticker))}</span><span>朝の${c.side === "buy" ? "買い" : "売り"}の指値を <b>${px(c.limit)}</b> に変更</span></div>`)].join("");
@@ -707,6 +672,7 @@ function orders() {
   if (ups) parts.push(`<div class="card"><h2>保有株の逆指値・利確（最新）${qm("stop")}</h2>${ups}<div class="note">入れている逆指値・指値と違えば、直しておきましょう。</div></div>`);
   const notes = [...(D.morning?.date === t ? D.morning.notes || [] : []), ...(md?.notes || [])];
   if (notes.length) parts.push(`<div class="card"><h2>メモ</h2>${notes.map(n => `<div class="row sub"><span>${esc(n)}</span></div>`).join("")}</div>`);
+  parts.push(viewCard(), eventsCard());
   return parts.join("");
 }
 function bindOrders() {
@@ -744,12 +710,15 @@ function alloc() {
   return {items, hold, cash, total: hold + Math.max(cash, 0), real: m.cash != null, cap};
 }
 function allocCard() {
-  const a = alloc();
+  const a = alloc(), m = money();
   if (!a.items.length) return "";
-  return `<div class="card"><h2><span>資産の内訳 ${qm("alloc")}</span><span class="sub xs tap" data-go="assets">推移 ›</span></h2>${donut(a.items, a.real ? "総資産" : "運用資金")}
-    <div class="kpis" style="margin-top:8px"><div class="kpi"><span>株（評価額）</span><b>${yen(a.hold)}円</b></div><div class="kpi"><span>現金${a.real ? "（登録から推定）" : "（運用資金から計算）"}</span><b class="${a.cash < 0 ? "down" : ""}">${yen(a.cash)}円</b></div></div>
+  return `<div class="card"><h2><span>資産の内訳 ${qm("alloc")}</span><span class="sub xs tap" data-go="cash">現金・入出金 ›</span></h2>${donut(a.items, a.real ? "総資産" : "運用資金")}
+    <div class="kpis" style="margin-top:8px"><div class="kpi"><span>株（評価額）</span><b>${yen(a.hold)}円</b></div><div class="kpi"><span>現金${a.real ? "（登録から推定）" : "（運用資金から計算）"}</span><b class="${a.cash < 0 ? "down" : ""}">${yen(a.cash)}円</b></div>
+      ${m.cash != null ? `<div class="kpi"><span>買付余力 ${qm("power")}</span><b class="${m.power < 0 ? "down" : ""}">${yen(m.power)}円</b></div>` : ""}
+      ${m.top ? `<div class="kpi"><span>一番多い銘柄</span><b class="${m.top.v / a.total > 0.4 ? "warn" : ""}">${esc(nameOf(m.top.tk).slice(0, 6))} ${(m.top.v / a.total * 100).toFixed(0)}%</b></div>` : ""}</div>
+    ${m.top && m.top.v / a.total > 0.4 ? '<div class="note warn">1銘柄に資産の4割以上が集中しています。</div>' : ""}
     ${a.cash < 0 ? '<div class="note warn">運用資金より多く投資している計算です。設定の「運用資金」か、現金の登録を確かめてください。</div>' : ""}
-    ${a.real ? "" : `<div class="note">運用資金 ${man(a.cap)}円（設定で変えられます）から、買った分・売って確定した損益を足し引きした目安です。現金を登録すると実際の残高になります。</div>`}</div>`;
+    ${a.real ? "" : `<div class="note">運用資金 ${man(a.cap)}円（設定で変えられます）から、買った分・売って確定した損益を足し引きした目安です。<span class="tap" data-go="cash" style="color:var(--acc)">現金を登録する ›</span> と、実際の残高と買付余力が出ます。</div>`}</div>`;
 }
 // 推移の計算: 日ごとに、そのとき持っていた分の 取得額・評価額・含み損益 と、売って確定した損益の累計
 // 値段は prices ブランチの日足（約60日）。tk があればその銘柄だけ
@@ -776,16 +745,16 @@ const yenU = v => `${yen(v)}円`;
 function assetsView(tk) {
   const all = [...(D.open || []), ...(D.closed || [])], tks = uniq(all.map(l => l.ticker)), tl = timeline(tk);
   const chips = `<div class="chips scroll"><button class="chip ${!tk ? "on" : ""}" data-go="assets">全体</button>${tks.map(t => `<button class="chip ${t === tk ? "on" : ""}" data-trend="${esc(t)}">${esc(nameOf(t).slice(0, 7))}</button>`).join("")}</div>`;
-  if (!tl || tl.rows.length < 2) return chips + '<div class="card empty">推移を出すには値段の履歴が要ります。「保有」で ↻ 現在値を更新 を押すと入ります。</div>';
-  const rows = cut(tl.rows, RANGES.as), r = rows.at(-1), ds = rows.map(x => x.d), cap = +P().capital || 0;
+  if (!tl || tl.rows.length < 2) return chips + (tk ? "" : allocCard() + vsCard()) + '<div class="card empty">推移を出すには値段の履歴が要ります。「保有」で ↻ 現在値を更新 を押すと入ります。</div>';
+  const rows = cut(tl.rows, RANGES.as), r = rows.at(-1), ds = rows.map(x => x.d), cap = +P().capital || 0, tot = tk ? null : money().total;
   const closed = (D.closed || []).filter(c => !tk || c.ticker === tk).map(closedView).reverse();
   const head = tk ? `<div class="card hero"><h2>${esc(nameOf(tk))} の損益（手数料込み・税引前）</h2>` : `<div class="card hero"><h2>投資の損益（手数料込み・税引前）</h2>`;
   return chips + `${head}<div class="big ${cls(r.total)}">${pm(r.total)}<span style="font-size:16px"> 円</span></div>
     <div class="sub">含み ${pm(r.unreal)}円 ＋ 確定 ${pm(r.realized)}円</div>
     <div class="kpis" style="margin-top:12px"><div class="kpi"><span>取得額（持っている分）</span><b>${yenU(r.cost)}</b></div><div class="kpi"><span>評価額</span><b>${yenU(r.value)}</b></div>
       <div class="kpi"><span>含み損益</span><b class="${cls(r.unreal)}">${pm(r.unreal)}円${r.cost ? `（${pct(r.unreal / r.cost * 100)}）` : ""}</b></div><div class="kpi"><span>確定損益（売却済み）</span><b class="${cls(r.realized)}">${pm(r.realized)}円</b></div>
-      ${tk ? "" : `<div class="kpi"><span>総資産の目安</span><b>${yenU(cap + r.total)}</b></div><div class="kpi"><span>運用資金</span><b>${yenU(cap)}</b></div>`}</div></div>
-  ${tk ? "" : allocCard()}
+      ${tk ? "" : `<div class="kpi"><span>総資産${tot == null ? "の目安" : "（保有 + 現金）"}</span><b>${yenU(tot ?? cap + r.total)}</b></div><div class="kpi"><span>運用資金</span><b>${yenU(cap)}</b></div>`}</div></div>
+  ${tk ? "" : allocCard() + vsCard()}
   <div class="card"><h2><span>評価額 と 取得額</span>${qm("assetv")}</h2>${lineChart(ds, [{name: "評価額", color: "--c1", vals: rows.map(x => x.value), bold: true}, {name: "取得額", color: "--c3", vals: rows.map(x => x.cost)}],
       {unit: "円", label: v => v == null ? "—" : yenU(v), range: {key: "as", cur: RANGES.as, opts: RANGE_OPTS}})}
     <div class="note">評価額が取得額より上なら含み益。売った分は、売った日から両方の線から外れます。</div></div>
@@ -797,8 +766,8 @@ function assetsView(tk) {
   ${tk ? `<div class="card tap" data-stock="${esc(tk)}"><h2><span>この銘柄の詳細（ローソク足・AI の予想）</span><span class="chev">›</span></h2></div>` : ""}
   <div class="note" style="padding:0 6px">値段は日足の終値（約60日分）から計算した目安です。売りの手数料は見積り、税は引く前。</div>`;
 }
-// 「資産」タブ: 上の切り替えで 資産 / 分析 を行き来する
-const assetSeg = on => `<div class="seg" style="margin-bottom:12px"><button class="${on === "assets" ? "on" : ""}" data-go="assets">📈 資産</button><button class="${on === "analysis" ? "on" : ""}" data-go="analysis">📊 分析</button></div>`;
+// 「資産・分析」タブ: 上の切り替えで 資産 / 自分の売買 / AI の予想 を行き来する
+const assetSeg = on => `<div class="seg" style="margin-bottom:12px">${[["assets", "資産"], ["analysis", "自分の売買"], ["ai", "AI の予想"]].map(([k, t]) => `<button class="${on === k ? "on" : ""}" data-go="${k}">${t}</button>`).join("")}</div>`;
 const assets = () => assetSeg("assets") + assetsView(null), trend = () => assetsView(sub);
 
 // 保有の一覧: 銘柄ごとに「今いくら持っていて、損益はいくらか」
@@ -863,6 +832,7 @@ function holdings() {
     <div class="kpis" style="margin-top:10px"><div class="kpi"><span>評価額</span><b>${yen(pf.value)}円</b></div><div class="kpi"><span>今日</span><b class="${cls(pf.day)}">${pm(pf.day)}円</b></div>
       <div class="kpi"><span>税引後</span><b class="${cls(pf.net)}">${pm(pf.net)}円</b></div>${divEst ? `<div class="kpi"><span>配当（年・見込み）</span><b>${yen(divEst)}円</b></div>` : ""}</div>
     <div class="note" style="color:rgba(255,255,255,.75)">値の時点 ${esc(D.prices?.updated_at || "予想ファイルの値")}。場中は30分ごと（約20分遅れ）に自動更新。${pf.priced < (D.open || []).length ? `${(D.open || []).length - pf.priced}件は値なし。` : ""}</div></div>
+  ${holdAlerts().map(a => a.html).join("")}
   ${holdSummary()}
   ${accRows ? `<div class="card tight"><h2>口座別</h2>${accRows}</div>` : ""}
   <div class="card"><h2><span>ロットごとの詳細</span><span class="sub xs">帯: 赤=損切り 緑=利確 ●=今の値</span></h2>${lots || '<div class="empty">保有はありません</div>'}
@@ -888,7 +858,7 @@ function bindHoldings() {
   };
 }
 
-// ───────────── 分析 ─────────────
+// ───────────── 分析①: 自分の売買（実際に登録したもの） ─────────────
 let period = "year";
 const PERIODS = [["month", "今月"], ["last", "先月"], ["year", "今年"], ["all", "全期間"]];
 function inPeriod(d) {
@@ -899,8 +869,8 @@ function statsOf(cs) {
   const wins = cs.filter(c => c.e.pre > 0), loss = cs.filter(c => c.e.pre <= 0), gw = sum(wins, c => c.e.pre), gl = -sum(loss, c => c.e.pre);
   return {n: cs.length, wins, loss, gw, gl, tot: gw - gl, rate: cs.length ? wins.length / cs.length * 100 : null, pf: gl ? gw / gl : null, held: cs.length ? sum(cs, c => c.held) / cs.length : null};
 }
-function analysis() { return assetSeg("analysis") + analysisBody(); }
-function analysisBody() {
+const periodSeg = () => `<div class="seg" id="per">${PERIODS.map(([k, t]) => `<button data-p="${k}" class="${period === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+function analysis() {
   const all = (D.closed || []).map(closedView), cs = all.filter(c => inPeriod(c.sell_date)), y = todayJ().slice(0, 4), cy = all.filter(c => String(c.sell_date).startsWith(y));
   const st = statsOf(cs);
   const taxable = sum(cy.filter(c => c.acc !== "nisa"), c => c.e.pre), nisaGain = sum(cy.filter(c => c.acc === "nisa"), c => c.e.pre);
@@ -914,11 +884,9 @@ function analysisBody() {
   const tr = P().taxRate / 100;
   // AI どおり / 自分の判断（登録のときに選んだもの）
   const og = ["ai", "own"].map(k => ({k, s: statsOf(cs.filter(c => (c.origin || "") === k))}));
-  const s1 = D.summary?.overall?.h1, s5 = D.summary?.overall?.h5, bk = D.perf?.main?.book, ch = D.perf?.challenger?.book;
-  const tick = D.summary?.by_ticker ? Object.entries(D.summary.by_ticker).map(([tk, v]) => ({label: nameOf(tk).slice(0, 6), v: (v.h1?.direction_rate ?? 0) * 100 - 50})).sort((a, b) => b.v - a.v) : [];
   const pl = PERIODS.find(p => p[0] === period)[1];
-  return `<div class="seg" id="per">${PERIODS.map(([k, t]) => `<button data-p="${k}" class="${period === k ? "on" : ""}">${t}</button>`).join("")}</div>
-  <div class="card hero"><h2>${pl}の実現損益（手数料込み・税引前）</h2>
+  return `${assetSeg("analysis")}${periodSeg()}
+  <div class="card hero"><h2>自分の売買: ${pl}の実現損益（手数料込み・税引前）</h2>
     <div class="big">${pm(st.tot)}<span style="font-size:16px"> 円</span></div>
     <div class="kpis" style="margin-top:10px">
       <div class="kpi"><span>取引</span><b>${st.n}回</b></div><div class="kpi"><span>勝率 ${qm("win")}</span><b>${st.rate != null ? st.rate.toFixed(0) + "%" : "—"}</b></div>
@@ -950,27 +918,94 @@ function analysisBody() {
       ${cand.map(v => `<div class="row"><span>${esc(v.l.name)}</span><span>含み損 <b class="down">${pm(v.e.pre)}円</b> → 税 約${yen(Math.min(-v.e.pre, taxable) * tr)}円 減</span></div>`).join("")}
       <div class="note">売ってすぐ買い直しても損は確定します（取得単価は変わります）。往復の手数料と比べて判断を。NISA の損は対象外です。</div>`
     : `<div class="sub">${taxable > 0 ? "特定口座に含み損の保有はありません。" : "特定口座の実現損益がプラスではないので、損出しで減る税金はありません。"}</div>`}</div>
-  ${nisaCard(true)}
-  <h3>AI の予想の成績</h3>
-  <div class="menu2">
-    <button class="tile" data-go="verify">🎯<b>答え合わせ</b><span>昨日の予想と結果</span></button>
-    <button class="tile" data-go="lessons">📚<b>教訓</b><span>AI が覚えたこと</span></button>
-    <button class="tile" data-go="improve">🛠<b>改善ログ</b><span>週次で変えたこと</span></button>
-    <button class="tile" data-go="ask">💬<b>AI に質問</b><span>数分で答えます</span></button>
-  </div>
-  <div class="card"><h2>直近の検証（${esc(D.summary?.window_verify_dates?.[0] || "")}〜）</h2>${s1 ? `<div class="kpis">
-      <div class="kpi"><span>方向の的中（当日）${qm("dir")}</span><b>${(s1.direction_rate * 100).toFixed(0)}%</b></div>
-      <div class="kpi"><span>方向の的中（5日後）</span><b>${s5 ? (s5.direction_rate * 100).toFixed(0) + "%" : "—"}</b></div>
-      <div class="kpi"><span>範囲に入った率 ${qm("cover")}</span><b>${s1.coverage != null ? (s1.coverage * 100).toFixed(0) + "%" : "—"}</b></div>
-      <div class="kpi"><span>基準より良い ${qm("skill")}</span><b class="${cls(s1.skill_vs_base)}">${pct(s1.skill_vs_base * 100)}</b></div>
-    </div><div class="note">採点 ${s1.n}件。</div>` : '<div class="empty">まだありません</div>'}</div>
+  ${nisaCard(true)}`;
+}
+
+// ───────────── 分析②: AI の予想（買い・売りの判断すべて。自分が売買したかは関係ない） ─────────────
+// 結果は毎夕の検証のあとに src/trade/calls.py が data/trade/calls.json に書く
+let callSide = "all", callMore = false;
+const rate = (a, n) => n ? `${((a || 0) / n * 100).toFixed(0)}%` : "—";
+const avg = (a, f) => a.length ? sum(a, f) / a.length : null;
+const SIM = {tp: "利確", stop: "損切り", time: "5日目に売却", open: "保有中"};
+function callStats(cs) {
+  const j = cs.filter(c => c.r5 != null), b = j.filter(c => c.base5 != null);
+  return {n: cs.length, j: j.length, hit: j.filter(c => c.hit).length, r5: avg(j, c => c.r5), base: avg(b, c => c.base5)};
+}
+function callRow(c) {
+  const fin = c.r5 != null, r = fin ? c.r5 : c.rn, s = c.sim, mine = isRegistered({side: c.a, ticker: c.tk, date: c.d});
+  const simText = !s ? "" : s.st === "noorder" ? "注文: 安全柵（損失の上限など）で出さなかった" : s.st === "nofill" ? `注文: 約定せず（${s.why}）`
+    : `注文どおりなら: ${px(s.fill)} で ${num(s.shares)}株 → ${SIM[s.st]} ${px(s.exit)}（${s.exd.slice(5)}） `;
+  return `<div class="vrow"><div class="otitle"><span>${actBadge(c.a)} <b class="tap" data-stock="${esc(c.tk)}">${esc(c.nm)}</b>${mine ? ' <span class="badge b-hold">自分も売買</span>' : ""}</span>
+      <span class="num"><b class="${cls(r)}">${pct(r)}</b> ${fin ? `<span class="badge ${c.hit ? "b-buy" : "b-sell"}">${c.hit ? "当たり" : "外れ"}</span>` : '<span class="badge">判定待ち</span>'}</span></div>
+    <div class="sub">${esc(c.d.slice(5).replace("-", "/"))} ${esc(c.w)}${c.conf ? `・${esc(CONF[c.conf] || "")}` : ""}${c.entry ? `・${px(c.entry)} → ${px(c.now)}（${fin ? "5営業日目" : esc((c.nowd || "").slice(5))}）` : ""}</div>
+    ${c.why || simText ? `<details><summary>理由と注文の結果</summary>${c.why ? `<div class="note">AI の理由: ${esc(c.why)}</div>` : ""}${simText ? `<div class="note">${esc(simText)}${s.yen != null ? `<b class="${cls(s.yen)}">${pm(s.yen)}円（${pct(s.ret)}）</b>` : ""}</div>` : ""}</details>` : ""}</div>`;
+}
+function ai() {
+  const doc = D.calls, pl = PERIODS.find(p => p[0] === period)[1], top = assetSeg("ai") + periodSeg();
+  if (!doc) return top + '<div class="card empty">まだ集計がありません（毎夕の検証のあとに作られます）</div>';
+  const cs = doc.calls.filter(c => inPeriod(c.d)), all = callStats(cs), by = {buy: callStats(cs.filter(c => c.a === "buy")), sell: callStats(cs.filter(c => c.a === "sell"))};
+  const cf = ["high", "mid", "low"].map(k => [k, callStats(cs.filter(c => c.conf === k))]).filter(([, x]) => x.n);
+  const buys = cs.filter(c => c.sim), fin = buys.filter(c => ["tp", "stop", "time"].includes(c.sim.st)), cnt = k => buys.filter(c => c.sim.st === k).length;
+  const tot = sum(fin, c => c.sim.yen);
+  const T = {}; cs.forEach(c => (T[c.tk] ||= []).push(c));
+  const tk = Object.entries(T).map(([k, x]) => ({k, nm: x[0].nm, b: callStats(x.filter(c => c.a === "buy")), s: callStats(x.filter(c => c.a === "sell")), x: callStats(x)})).sort((a, b) => b.x.n - a.x.n || b.x.hit - a.x.hit);
+  const list = cs.filter(c => callSide === "all" || c.a === callSide).reverse(), shown = callMore ? list : list.slice(0, 20);
+  // 全銘柄の値段の予想（日ごとの件数を、選んだ期間で足す）
+  const F = {h1: {}, h5: {}}, act = {};
+  (doc.forecast?.days || []).filter(d => inPeriod(d.d)).forEach(d => ["h1", "h5"].forEach(h => { for (const [k, v] of Object.entries(d[h] || {})) if (k === "act") for (const [a, [n, t]] of Object.entries(v)) { const x = (act[a] ||= [0, 0]); x[0] += n; x[1] += t; } else F[h][k] = (F[h][k] || 0) + v; }));
+  const tick = Object.entries(doc.forecast?.by_ticker || {}).filter(([k, v]) => v.h1?.on >= 5 && nameOf(k) !== code(k)).map(([k, v]) => ({label: nameOf(k).slice(0, 6), v: v.h1.o / v.h1.on * 100 - 50})).sort((a, b) => b.v - a.v);
+  const bk = D.perf?.main?.book, ch = D.perf?.challenger?.book;
+  const line = (label, x) => `<tr><td>${label}</td><td>${x.n}</td><td>${x.j ? `${x.hit}/${x.j}（${rate(x.hit, x.j)}）` : "—"}</td><td class="${cls(x.r5)}">${pct(x.r5)}</td><td>${pct(x.base)}</td></tr>`;
+  const vs = (label, x, up, down) => { const g = x.j && x.base != null ? x.r5 - x.base : null;
+    return g == null ? "" : `${label}の銘柄は全銘柄の平均${Math.abs(g) < 0.5 ? "とほぼ同じ" : `より ${Math.abs(g).toFixed(1)}pt ${g > 0 ? up : down}`}でした`; };
+  const good = [vs("買い", by.buy, "高い結果（良い）", "低い結果（悪い）"), vs("売り", by.sell, "高い結果（売らないほうが良かった）", "低い結果（売って良かった）")].filter(Boolean);
+  return `${top}
+  <div class="card hero"><h2><span>AI の予想: ${pl}の買い・売りの当たり</span>${qm("call")}</h2>
+    <div class="big">${rate(all.hit, all.j)}<span style="font-size:16px"> ${all.j}回中 ${all.hit}回</span></div>
+    <div class="kpis" style="margin-top:10px">
+      <div class="kpi"><span>買いの当たり</span><b>${rate(by.buy.hit, by.buy.j)}</b></div><div class="kpi"><span>売りの当たり</span><b>${rate(by.sell.hit, by.sell.j)}</b></div>
+      <div class="kpi"><span>AI が言った回数</span><b>${all.n}回</b></div><div class="kpi"><span>判定待ち（5日未満など）</span><b>${all.n - all.j}回</b></div>
+    </div>
+    <div class="note" style="color:rgba(255,255,255,.75)">あなたが売買したかどうかに関係なく、AI の「買い」「売り」を全部数えています。${esc(doc.as_of)} の終値まで。</div></div>
+  <div class="card"><h2>買いと売りの成績（${pl}）</h2>
+    <table class="tbl"><tr><th></th><th>回数</th><th>当たり</th><th>5日後</th><th>全銘柄${qm("base5")}</th></tr>${line("買い", by.buy)}${line("売り", by.sell)}${cf.map(([k, x]) => line(CONF[k], x)).join("")}</table>
+    <div class="note">${good.length ? good.join("。") + "。" : ""}「5日後」は判断のあと5営業日目までの値動きの平均（売りはマイナスのほうが良い）。${all.j < 30 ? "まだ回数が少ないので、目安として見てください。" : ""}</div></div>
+  ${buys.length ? `<div class="card"><h2><span>AI の注文どおりに全部買っていたら ${qm("sim")}</span></h2><div class="kpis">
+      <div class="kpi"><span>損益の合計</span><b class="${cls(tot)}">${pm(tot)}円</b></div><div class="kpi"><span>1回の平均</span><b class="${cls(avg(fin, c => c.sim.ret))}">${pct(avg(fin, c => c.sim.ret), 2)}</b></div>
+      <div class="kpi"><span>勝ち</span><b>${fin.filter(c => c.sim.yen > 0).length} / ${fin.length}回</b></div></div>
+    <div class="row"><span>終わり方</span><span class="sub">利確 ${cnt("tp")}・損切り ${cnt("stop")}・5日目 ${cnt("time")}・保有中 ${cnt("open")}</span></div>
+    <div class="row"><span>買えなかった</span><span class="sub">約定せず ${cnt("nofill")}・安全柵で注文なし ${cnt("noorder")}</span></div><div class="note">注文ごとに株数が違うので、1回の平均（%）と合計（円）の向きが合わないことがあります。</div></div>` : ""}
+  ${tk.length ? `<div class="card"><h2>銘柄ごとの買い・売りの当たり</h2><table class="tbl"><tr><th>銘柄</th><th>買い</th><th>売り</th><th>当たり</th></tr>${tk.map(t => `<tr class="tap" data-stock="${esc(t.k)}"><td>${esc(t.nm.slice(0, 10))}</td>${[t.b, t.s].map(x => `<td>${x.n ? `${x.hit}/${x.j}` : "—"}</td>`).join("")}<td>${rate(t.x.hit, t.x.j)}</td></tr>`).join("")}</table>
+    <div class="note">当たり / 判定した回数。0/0 は判定待ちです。</div></div>` : ""}
+  <div class="card"><h2><span>すべての判断（新しい順）</span><span class="sub xs">${list.length}件</span></h2>
+    <div class="seg sm" id="cside">${[["all", "すべて"], ["buy", "買い"], ["sell", "売り"]].map(([k, t]) => `<button data-v="${k}" class="${callSide === k ? "on" : ""}">${t}</button>`).join("")}</div>
+    ${shown.map(callRow).join("") || '<div class="empty">この期間の買い・売りの判断はありません</div>'}
+    ${list.length > shown.length ? `<button class="btn" id="cmore" style="width:100%;margin-top:10px">残り ${list.length - shown.length}件 を見る</button>` : ""}</div>
+  <h3>全銘柄の値段の予想</h3>
+  <div class="card"><h2>売買しない銘柄も含めた予想（${pl}）</h2>${F.h1.n ? `<div class="kpis">
+      <div class="kpi"><span>方向の的中（当日）${qm("dir")}</span><b>${rate(F.h1.d, F.h1.dn)}</b></div><div class="kpi"><span>寄付から見た方向 ${qm("diropen")}</span><b>${rate(F.h1.o, F.h1.on)}</b></div>
+      <div class="kpi"><span>方向の的中（5日後）</span><b>${rate(F.h5.d, F.h5.dn)}</b></div><div class="kpi"><span>範囲に入った率 ${qm("cover")}</span><b>${rate(F.h1.r, F.h1.rn)}</b></div></div>
+    ${Object.keys(act).length ? `<table class="tbl" style="margin-top:12px"><tr><th>AI の判断</th><th>回数</th><th>5日後の平均</th></tr>${["buy", "hold", "none", "sell"].filter(a => act[a]).map(a => `<tr><td>${ACT[a][0]}</td><td>${act[a][0]}</td><td class="${cls(act[a][1])}">${pct(act[a][1] / act[a][0])}</td></tr>`).join("")}</table>` : ""}
+    <div class="note">採点 ${F.h1.n}件（当日）。${Object.keys(act).length ? "表は前日の終値から5営業日目の終値まで（11/25 からの分）。「買い」が「見送り」より上なら、選び方が良いということです。" : ""}</div>` : '<div class="empty">この期間の採点はありません</div>'}</div>
+  ${tick.length ? `<div class="card"><h2>銘柄別の方向の的中（寄付から・全期間）</h2><div class="row"><span>よく当たる</span><b>${tick.slice(0, 3).map(x => esc(x.label)).join("・")}</b></div><div class="row"><span>外れやすい</span><b>${tick.slice(-3).reverse().map(x => esc(x.label)).join("・")}</b></div>
+    <details><summary>全銘柄を見る</summary>${bars(tick, v => v.toFixed(0) + "pt")}<div class="note">50%（当てずっぽう）との差。5回以上予想した銘柄だけ。</div></details></div>` : ""}
   ${bk ? `<div class="card"><h2>本番 と 挑戦者（紙上の口座）${qm("chal")}</h2>
     ${ccChart()}
     <table class="tbl" style="margin-top:8px"><tr><th></th><th>損益</th><th>利回り</th><th>最大下落</th><th>勝率</th></tr>
       <tr><td>本番</td><td class="${cls(bk.pnl)}">${pm(bk.pnl)}</td><td>${pct(bk.ret_pct, 2)}</td><td>${pct(bk.max_dd_pct, 2)}</td><td>${bk.win_rate != null ? (bk.win_rate * 100).toFixed(0) + "%" : "—"}</td></tr>
       ${ch ? `<tr><td>挑戦者</td><td class="${cls(ch.pnl)}">${pm(ch.pnl)}</td><td>${pct(ch.ret_pct, 2)}</td><td>${pct(ch.max_dd_pct, 2)}</td><td>${ch.win_rate != null ? (ch.win_rate * 100).toFixed(0) + "%" : "—"}</td></tr>` : ""}</table>
     ${D.chal?.summary ? `<div class="note">挑戦中の変更（${esc(D.chal.start || "")}〜）: ${esc(D.chal.summary)}</div>` : ""}</div>` : ""}
-  ${tick.length ? `<div class="card"><h2>銘柄別の方向の的中（当日・50%との差）</h2>${bars(tick, v => v.toFixed(0) + "pt")}<div class="note">右（緑）ほど AI の方向がよく当たる銘柄。</div></div>` : ""}`;
+  <div class="menu2">
+    <button class="tile" data-go="verify">🎯<b>答え合わせ</b><span>昨日の予想と結果</span></button>
+    <button class="tile" data-go="lessons">📚<b>教訓</b><span>AI が覚えたこと</span></button>
+    <button class="tile" data-go="improve">🛠<b>改善ログ</b><span>週次で変えたこと</span></button>
+    <button class="tile" data-go="ask">💬<b>AI に質問</b><span>数分で答えます</span></button>
+  </div>`;
+}
+function bindAi() {
+  bindAnalysis(); bindCharts();
+  $$("#cside button").forEach(b => b.onclick = () => { callSide = b.dataset.v; callMore = false; render(); });
+  const m = $("#cmore"); if (m) m.onclick = () => { callMore = true; render(); };
 }
 function ccChart() {
   const ds = cut(uniq([...(D.bookM || []), ...(D.bookC || [])].map(x => x.date)).sort(), RANGES.cc);
@@ -1090,7 +1125,7 @@ function bindWatchBtns() {
 function stock() {
   const tk = sub, s = D.morning?.stocks?.find(x => x.ticker === tk), ai = aiOf(tk), q = quoteOf(tk);
   const lots = (D.open || []).filter(l => l.ticker === tk).map(lotView), lv = levelsOf(tk);
-  const acc = D.summary?.by_ticker?.[tk]?.h1, notes = (D.notes?.[tk] || []).slice(-5).reverse();
+  const acc = D.calls?.forecast?.by_ticker?.[tk]?.h1, myCalls = (D.calls?.calls || []).filter(c => c.tk === tk).reverse(), notes = (D.notes?.[tk] || []).slice(-5).reverse();
   const L = Object.fromEntries((D.lessons?.items || []).map(x => [x.id, x.text]));
   const inWatch = (U().watch || []).some(w => w.ticker === tk), al = (U().alerts || []).filter(a => a.ticker === tk);
   const ev = (D.prices?.events || []).filter(e => e.ticker === tk), dy = divYield(tk);
@@ -1114,7 +1149,8 @@ function stock() {
     ${(s.sources || []).length ? `<details><summary>情報源（${s.sources.length}）</summary>${s.sources.map(x => `<div class="note">${esc(x)}</div>`).join("")}</details>` : ""}</div>
   ${lots.length ? holdBox(lots) : ""}
   ${lots.length || (D.closed || []).some(c => c.ticker === tk) ? `<div class="card tap" data-trend="${esc(tk)}"><h2><span>この銘柄の損益の推移（取得・評価・確定）</span><span class="chev">›</span></h2></div>` : ""}
-  ${acc ? `<div class="card"><h2>この銘柄での AI の成績（直近）</h2><div class="kpis"><div class="kpi"><span>方向の的中（当日）</span><b>${(acc.direction_rate * 100).toFixed(0)}%</b></div><div class="kpi"><span>範囲に入った率</span><b>${acc.coverage != null ? (acc.coverage * 100).toFixed(0) + "%" : "—"}</b></div><div class="kpi"><span>件数</span><b>${acc.n}</b></div></div></div>` : ""}
+  ${acc ? `<div class="card"><h2>この銘柄での AI の成績（これまで全部）</h2><div class="kpis"><div class="kpi"><span>方向の的中（当日）${qm("dir")}</span><b>${rate(acc.d, acc.dn)}</b></div><div class="kpi"><span>寄付から見た方向 ${qm("diropen")}</span><b>${rate(acc.o, acc.on)}</b></div><div class="kpi"><span>範囲に入った率</span><b>${rate(acc.r, acc.rn)}</b></div><div class="kpi"><span>予想した回数</span><b>${acc.n}回</b></div></div>
+    ${myCalls.length ? `<h2 style="margin:16px 0 0">買い・売りの判断（${myCalls.length}回）${qm("call")}</h2>${myCalls.slice(0, 10).map(callRow).join("")}` : ""}</div>` : ""}
   ${notes.length ? `<div class="card"><h2>AI の銘柄メモ（最近）</h2>${notes.map(n => `<div class="row" style="display:block"><span class="sub">${esc(n.date)}</span><div style="font-size:14px">${esc(n.text)}</div></div>`).join("")}</div>` : ""}`;
 }
 const holdBox = lots => `<div class="card"><h2>この銘柄の保有</h2>${lots.map(v => `<div class="row"><span>${num(v.l.shares)}株 @${px(v.l.buy_price)} ${accBadge(v.acc)}</span><b class="${cls(v.e?.pre)}">${v.e ? pm(v.e.pre) + "円" : "—"}</b></div>`).join("")}</div>`;
@@ -1504,7 +1540,7 @@ function status_() {
     <div class="row"><span>トークンの期限</span><b class="${P().tokenExp && days(todayJ(), P().tokenExp) <= 14 ? "down" : ""}">${esc(P().tokenExp || "未設定")}</b></div></div>`;
 }
 
-// ───────────── 業種の上書き・ホームの並べ替え ─────────────
+// ───────────── 業種の上書き ─────────────
 function sectors() {
   const tks = uniq([...(D.open || []).map(l => l.ticker), ...(U().watch || []).map(w => w.ticker), ...(D.morning?.stocks || []).map(s => s.ticker)]);
   const names = uniq([...Object.values(SECTOR), ...Object.values(U().sectors || {})]);
@@ -1520,23 +1556,12 @@ function bindSectors() {
     for (const i of ch) if (await saveU("put", "sectors", {id: i.dataset.sec, value: i.value.trim(), msg: `${nameOf(i.dataset.sec)} を保存`}) !== true) break;
   };
 }
-function homeedit() {
-  const on = P().home, rest = HOME_CARDS.map(([k]) => k).filter(k => !on.includes(k)), L = Object.fromEntries(HOME_CARDS);
-  return `<div class="card"><h2>ホームに出すもの（上から順）</h2>${[...on, ...rest].map(k => `<div class="row"><label class="chk" style="margin:0"><input type="checkbox" data-hc="${k}" ${on.includes(k) ? "checked" : ""}>${esc(L[k])}</label>
-    <span>${on.includes(k) ? `<button class="btn sm" data-up="${k}">↑</button> <button class="btn sm" data-dn="${k}">↓</button>` : ""}</span></div>`).join("")}</div>`;
-}
-function bindHomeedit() {
-  $$("[data-hc]").forEach(c => c.onchange = () => { const on = P().home.filter(k => k !== c.dataset.hc); setP({home: c.checked ? [...on, c.dataset.hc] : on}); render(); });
-  const mv = (k, d) => { const a = [...P().home], i = a.indexOf(k), j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; setP({home: a}); render(); };
-  $$("[data-up]").forEach(b => b.onclick = () => mv(b.dataset.up, -1)); $$("[data-dn]").forEach(b => b.onclick = () => mv(b.dataset.dn, 1));
-}
-
 // ───────────── メニュー ─────────────
 function menu() {
   const T = (g, i, t, s) => `<button class="tile" data-go="${g}">${i}<b>${t}</b><span>${s}</span></button>`;
-  return `<h3>お金</h3><div class="menu2">${T("assets", "📈", "資産の推移", "取得・評価・確定損益")}${T("cash", "💰", "現金・入出金", "買付余力・総資産")}${T("dividends", "💴", "配当", "受け取り・見込み")}${T("tools", "🧮", "計算機", "株数・損益分岐")}${T("pnlcal", "📆", "損益カレンダー", "日ごとの損益")}</div>
+  return `<h3>お金</h3><div class="menu2">${T("assets", "📈", "資産の推移", "取得・評価・確定損益")}${T("analysis", "📊", "自分の売買の分析", "勝率・損益・税")}${T("cash", "💰", "現金・入出金", "買付余力・総資産")}${T("dividends", "💴", "配当", "受け取り・見込み")}${T("tools", "🧮", "計算機", "株数・損益分岐")}${T("pnlcal", "📆", "損益カレンダー", "日ごとの損益")}</div>
   <h3>銘柄と予定</h3><div class="menu2">${T("watch", "🔔", "ウォッチ・アラート", "指定の値で通知")}${T("events", "📅", "予定", "決算・SQ・日銀")}${T("stocks", "🔍", "銘柄を探す", "30銘柄・ウォッチ")}${T("sectors", "🧩", "業種", "偏りの分け方")}</div>
-  <h3>AI</h3><div class="menu2">${T("verify", "🎯", "答え合わせ", "予想と結果")}${T("lessons", "📚", "教訓", "AI が覚えたこと")}${T("improve", "🛠", "改善ログ", "週次で変えたこと")}${T("ask", "💬", "AI に質問", "数分で答えます")}</div>
+  <h3>AI</h3><div class="menu2">${T("ai", "🤖", "AI の予想の分析", "買い・売りの当たり外れ")}${T("verify", "🎯", "答え合わせ", "予想と結果")}${T("lessons", "📚", "教訓", "AI が覚えたこと")}${T("improve", "🛠", "改善ログ", "週次で変えたこと")}${T("ask", "💬", "AI に質問", "数分で答えます")}</div>
   <h3>記録と仕組み</h3><div class="menu2">${T("data", "📥", "データ", "CSV 取り込み・書き出し")}${T("notifs", "📬", "通知の履歴", "過去のお知らせ")}${T("status", "🩺", "稼働状況", "実行・無料枠")}${T("glossary", "📖", "用語集", "言葉の意味")}</div>
   <div class="menu2" style="margin-top:12px">${T("settings", "⚙️", "設定", "手数料・通知・表示")}${T("guide", "👋", "使い方", "はじめの案内")}</div>`;
 }
@@ -1548,7 +1573,7 @@ function settings() {
   return `<div class="card"><h2>GitHub</h2><label>リポジトリ（owner/name）</label><input id="sr" value="${esc(c.repo)}" placeholder="（未入力）owner/リポジトリ名 の形で入力" autocapitalize="off" autocorrect="off">
   <label>トークン（Fine-grained PAT）</label><input id="st" type="password" value="${esc(c.token)}" autocomplete="off" placeholder="（未入力）github_pat_… を貼り付け">
   <label>トークンの有効期限</label><input id="sx" type="date" value="${esc(p.tokenExp)}">
-  <div class="note">トークンはこの端末の中にだけ保存され、GitHub 以外には送られません。権限は「このリポジトリのみ」＋ Contents: 読み取り ＋ Actions: 読み書き（通知の履歴を見るなら Issues: 読み取り も）。期限の2週間前からホームで知らせます。</div></div>
+  <div class="note">トークンはこの端末の中にだけ保存され、GitHub 以外には送られません。権限は「このリポジトリのみ」＋ Contents: 読み取り ＋ Actions: 読み書き（通知の履歴を見るなら Issues: 読み取り も）。期限の2週間前から注文タブで知らせます。</div></div>
   <div class="card"><h2>手数料（野村證券）</h2>
     <div class="seg" id="fp"><button data-p="online" class="${p.feePlan === "online" ? "on" : ""}">オンライン専用支店</button><button data-p="custom" class="${p.feePlan === "custom" ? "on" : ""}">料率を指定</button></div>
     <div id="fpo" ${p.feePlan === "online" ? "" : "hidden"} class="note">野村ネット＆コール・ほっとダイレクトのオンライン注文（税込）: 10万円まで152円 ／ 30万円まで330円 ／ 50万円まで524円 ／ 100万円まで1,048円 ／ 200万円まで2,095円 ／ 300万円まで3,143円 ／ それ以上は約0.105%。<br>表が違う場合は「料率を指定」に。取引報告書の実際の手数料を登録時に入れると、そちらを優先します。</div>
@@ -1565,8 +1590,7 @@ function settings() {
     <label>文字の大きさ</label><div class="seg" id="fs">${[["s", "小"], ["m", "標準"], ["l", "大"]].map(([k, t]) => `<button data-v="${k}" class="${p.size === k ? "on" : ""}">${t}</button>`).join("")}</div>
     <label class="chk"><input type="checkbox" id="cmp" ${p.compact ? "checked" : ""}>コンパクト表示（一覧に多く出す）</label>
     <label class="chk"><input type="checkbox" id="hid" ${p.hide ? "checked" : ""}>金額を隠す（右上の 👁 でも切り替え）</label>
-    <label>損切り・利確に「接近」とみなす幅（%）</label><input id="near" inputmode="decimal" value="${esc(p.nearPct)}">
-    <div class="note tap" data-go="homeedit" style="color:var(--acc)">ホームに出すものを選ぶ ›</div></div>
+    <label>損切り・利確に「接近」とみなす幅（%）</label><input id="near" inputmode="decimal" value="${esc(p.nearPct)}"></div>
   <button class="primary" id="sv">保存</button>
   <h3>サーバーに保存する設定</h3>
   <div class="card"><h2>通知（ntfy）の種類と静かな時間帯</h2>
@@ -1576,7 +1600,7 @@ function settings() {
     <button class="btn" id="nsave" style="width:100%;margin-top:10px">通知の設定を保存</button></div>
   <div class="card"><h2>月の損失の上限</h2><label>今月の実現損失がこの額を超えたら、新しい買いを休むよう警告（円・0 で無し）</label>
     <input id="ll" inputmode="numeric" value="${esc(U().loss_limit || "")}" placeholder="例 30000"><button class="btn" id="llsave" style="width:100%;margin-top:10px">保存</button></div>
-  <div class="card"><h2>その他</h2><button class="btn" id="clr">表示用のキャッシュを消す</button><div class="note">アプリの版: v4.1（2026-12）</div></div>`;
+  <div class="card"><h2>その他</h2><button class="btn" id="clr">表示用のキャッシュを消す</button><div class="note">アプリの版: v4.8（2026-12）</div></div>`;
 }
 function bindSettings() {
   let plan = P().feePlan, size = P().size;
@@ -1593,7 +1617,7 @@ function bindSettings() {
       size, compact: $("#cmp").checked, hide: $("#hid").checked, tokenExp: $("#sx").value});
     const changed = repo !== cfg().repo || token !== cfg().token;
     localStorage.setItem("repo", repo); localStorage.setItem("token", token); toast("保存しました");
-    go("home"); if (changed || !D.at) load();
+    go("orders"); if (changed || !D.at) load();
   };
   $("#nsave").onclick = () => saveU("set", "notify", {value: {...Object.fromEntries($$("[data-nt]").map(c => [c.dataset.nt, c.checked])), quiet_from: $("#qf").value, quiet_to: $("#qt").value}, msg: "通知の設定を保存しました"});
   $("#llsave").onclick = () => saveU("set", "loss_limit", {value: +$("#ll").value || 0, msg: "損失の上限を保存しました"});
@@ -1601,9 +1625,9 @@ function bindSettings() {
 
 // ───────────── はじめの案内 ─────────────
 const GUIDE = [["👋", "株AI へようこそ", "毎朝 AI が30銘柄を調べて「買う・売る・何もしない」を決めます。あなたは注文を入れて、約定したらここに登録（買わなかったら「見送り」）するだけ。"],
-  ["📋", "注文タブ", "朝 7:30・昼 11:40 に注文が届きます（ntfy に通知）。注文ごとに「約定した（登録）」か「自分の判断で見送り」を押します。"],
+  ["📋", "注文タブ", "開くと最初に出る画面。今日やること・お知らせ・注文が並びます。朝 7:30・昼 11:40 に注文が届きます（ntfy に通知）。注文ごとに「約定した（登録）」か「自分の判断で見送り」を押します。"],
   ["✅", "約定したら登録", "引け後、値動きから「約定したはず」を自動で判定して知らせます。登録が無いと、翌朝の AI が間違った保有を前提にしてしまいます。"],
-  ["💼", "保有・分析", "手数料（野村の表）込みの損益、NISA 枠、税、業種の偏り、AI どおりと自分の判断の成績が見られます。"],
+  ["💼", "保有・資産・分析", "手数料（野村の表）込みの損益、NISA 枠、税、業種の偏りが見られます。分析は2つ: 実際に売買した「自分の売買」と、AI の買い・売りを全部数えた「AI の予想」。"],
   ["☰", "メニュー", "右上の ☰ から、現金・配当・ウォッチとアラート・答え合わせ・AI に質問・CSV 取り込み・稼働状況など。「?」をタップすると言葉の説明。"]];
 let gi = 0;
 function guide() {
@@ -1613,36 +1637,36 @@ function guide() {
     <div class="btns">${gi ? '<button class="btn" id="gprev">戻る</button>' : ""}<button class="btn pri" id="gnext">${gi < GUIDE.length - 1 ? "次へ" : "はじめる"}</button></div></div>`;
 }
 function bindGuide() {
-  $("#gnext").onclick = () => { if (gi < GUIDE.length - 1) { gi++; render(); } else { gi = 0; setP({onboarded: true}); go(cfg().token ? "home" : "settings"); } };
+  $("#gnext").onclick = () => { if (gi < GUIDE.length - 1) { gi++; render(); } else { gi = 0; setP({onboarded: true}); go(cfg().token ? "orders" : "settings"); } };
   const pv = $("#gprev"); if (pv) pv.onclick = () => { gi--; render(); };
 }
 
 // ───────────── 画面の切り替え ─────────────
-const TITLES = {home: "ホーム", orders: "注文", holdings: "保有", analysis: "資産・分析", stocks: "銘柄", stock: "銘柄", register: "売買の登録", settings: "設定", menu: "メニュー",
+const TITLES = {orders: "注文", holdings: "保有", analysis: "資産・分析", ai: "資産・分析", stocks: "銘柄", stock: "銘柄", register: "売買の登録", settings: "設定", menu: "メニュー",
   cash: "現金・入出金", dividends: "配当", tools: "計算機", pnlcal: "損益カレンダー", watch: "ウォッチ・アラート", events: "予定", sectors: "業種", verify: "答え合わせ",
-  lessons: "教訓", improve: "改善ログ", ask: "AI に質問", data: "データ", notifs: "通知の履歴", status: "稼働状況", glossary: "用語集", guide: "使い方", assets: "資産・分析", trend: "銘柄の推移", homeedit: "ホームの表示"};
-const VIEWS = {home, orders, holdings, analysis, stocks, stock, register, settings, menu, cash, dividends, tools, pnlcal, watch, events, sectors, verify, lessons, improve, ask, data,
-  notifs, status: status_, glossary, guide, assets, trend, homeedit};
-const BIND = {assets: bindCharts, trend: bindCharts, home: bindCharts, orders: bindOrders, holdings: bindHoldings, analysis: () => { bindAnalysis(); bindCharts(); }, stocks: bindStocks, stock: () => { bindStock(); bindCharts(); },
+  lessons: "教訓", improve: "改善ログ", ask: "AI に質問", data: "データ", notifs: "通知の履歴", status: "稼働状況", glossary: "用語集", guide: "使い方", assets: "資産・分析", trend: "銘柄の推移"};
+const VIEWS = {orders, holdings, analysis, ai, stocks, stock, register, settings, menu, cash, dividends, tools, pnlcal, watch, events, sectors, verify, lessons, improve, ask, data,
+  notifs, status: status_, glossary, guide, assets, trend};
+const BIND = {assets: bindCharts, trend: bindCharts, ai: bindAi, orders: bindOrders, holdings: bindHoldings, analysis: () => { bindAnalysis(); bindCharts(); }, stocks: bindStocks, stock: () => { bindStock(); bindCharts(); },
   register: bindRegister, settings: bindSettings, cash: bindCash, dividends: bindDividends, tools: bindTools, pnlcal: bindPnlcal, watch: bindWatch, lessons: bindLessons, ask: bindAsk,
-  data: bindData, sectors: bindSectors, guide: bindGuide, homeedit: bindHomeedit};
-const ROOT = ["home", "orders", "holdings", "assets", "analysis", "stocks"];
+  data: bindData, sectors: bindSectors, guide: bindGuide};
+const ROOT = ["orders", "holdings", "assets", "analysis", "ai", "stocks"];
 let stack = [];
 function go(t, s, {replace = false} = {}) {
-  if (!VIEWS[t]) t = "home";
+  if (!VIEWS[t]) t = "orders";
   if (ROOT.includes(t)) stack = [];
   else if (!replace && !(tab === t && sub === (s ?? null))) stack.push([tab, sub]);
   tab = t; sub = s ?? null; render(); window.scrollTo(0, 0);
   const h = `#${t}${sub ? "/" + encodeURIComponent(sub) : ""}`;
   if (location.hash !== h) history.replaceState(null, "", h);
 }
-function back() { const [t, s] = stack.pop() || ["home", null]; tab = t; sub = s; render(); window.scrollTo(0, 0); history.replaceState(null, "", `#${t}${s ? "/" + encodeURIComponent(s) : ""}`); }
+function back() { const [t, s] = stack.pop() || ["orders", null]; tab = t; sub = s; render(); window.scrollTo(0, 0); history.replaceState(null, "", `#${t}${s ? "/" + encodeURIComponent(s) : ""}`); }
 function render() {
   chartN = 0; for (const k in CH) delete CH[k];
   $("#title").textContent = tab === "stock" ? (nameOf(sub) || "銘柄") : tab === "trend" ? `${nameOf(sub)} の推移` : TITLES[tab];
   $("#back").hidden = ROOT.includes(tab);
-  $("#fab").hidden = !["home", "holdings"].includes(tab);
-  const rootOf = (t => t === "analysis" ? "assets" : t)(ROOT.includes(tab) ? tab : (stack.find(([t]) => ROOT.includes(t)) || [""])[0]);
+  $("#fab").hidden = !["orders", "holdings"].includes(tab);
+  const rootOf = (t => ["analysis", "ai"].includes(t) ? "assets" : t)(ROOT.includes(tab) ? tab : (stack.find(([t]) => ROOT.includes(t)) || [""])[0]);
   $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === rootOf));
   const os = allOrders().filter(o => ostOf(o) !== "filled" && !dropped(o)), bd = $("#badge"); bd.hidden = !os.length; bd.textContent = os.length;
   $("#eye").classList.toggle("on", P().hide);
