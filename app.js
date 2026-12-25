@@ -383,6 +383,14 @@ const OST = {todo: "未判断", filled: "約定", skip: "見送り", none: "不�
 const ostOf = o => { if (isRegistered(o)) return "filled"; const v = LSJ(`ost:${todayJ()}`, {})[o.key]; return v === "skip" || v === "none" ? v : "todo"; };
 const dropped = o => ["skip", "none"].includes(ostOf(o));
 const setOst = (k, v) => { const m = LSJ(`ost:${todayJ()}`, {}); m[k] = v; LSS(`ost:${todayJ()}`, m); };
+// 見送りをサーバーにも渡す（引け後の「約定したはず」の通知から外すため）。毎回、今日の見送りを丸ごと送る
+async function sendSkips() {
+  const m = LSJ(`ost:${todayJ()}`, {}), keys = Object.keys(m).filter(k => m[k] === "skip" || m[k] === "none");
+  const inputs = {op: "set", key: "skips", id: "", value: JSON.stringify({date: todayJ(), keys})};
+  try { await post("appdata.yml", inputs); } catch (e) {
+    if (isNet(e)) enqueue("appdata.yml", inputs, "見送りの保存"); else toast(`見送りを通知に反映できませんでした（${e.message}）`);
+  }
+}
 
 // 現金の推定（登録した「ある日の現金」から売買・配当・入出金を足し引き。src/userdata.cash_on と同じ）
 function cashOn(day) {
@@ -720,7 +728,7 @@ function orders() {
   parts.push(todoCard(), alerts());
   if (!D.morning) return parts.join("") + '<div class="empty">まだ指示がありません</div>';
   parts.push(`<div class="card tight"><div class="otitle"><span><b>${esc(t.slice(5).replace("-", "/"))}</b> の注文</span><span class="sub">朝 ${esc(D.morning?.date || "—")}${D.midday ? ` ／ 昼 ${esc(D.midday.date)}` : ""}</span></div>
-    <div class="note" style="margin-top:4px">注文ごとに「約定した（登録）」か「自分の判断で見送り」を押してください。指値に届かず約定しなかったときは、見送りを押さなくても大丈夫です。</div></div>`);
+    <div class="note" style="margin-top:4px">注文ごとに「約定した（登録）」か「自分の判断で見送り」を押してください。指値に届かず約定しなかったときは、見送りを押さなくても大丈夫です。見送りにした注文は、引け後の「約定したはず」の通知に出ません。</div></div>`);
   parts.push(os.length ? os.map(orderCard).join("") : `<div class="card empty">${D.morning.date === t ? "🧘 今日の注文はありません（何もしない）" : isWeekday() ? "今日の指示はまだ届いていません（朝 7:30 ごろ）" : "今日はお休みです（注文なし）"}</div>`);
   const md = D.midday?.date === t ? D.midday : null;
   const ch = [...(md?.cancels || []).map(c => `<div class="row"><span>${esc(nameOf(c.ticker))}</span><span class="badge b-warn">朝の${c.side === "buy" ? "買い" : "売り"}を取り消し</span></div>`),
@@ -737,7 +745,7 @@ function orders() {
 }
 function bindOrders() {
   const os = allOrders();
-  $$("[data-skip]").forEach(b => b.onclick = () => { const k = b.dataset.skip; setOst(k, ostOf(os.find(o => o.key === k)) === "skip" ? "todo" : "skip"); render(); });
+  $$("[data-skip]").forEach(b => b.onclick = () => { const k = b.dataset.skip; setOst(k, ostOf(os.find(o => o.key === k)) === "skip" ? "todo" : "skip"); render(); sendSkips(); });
   $$("[data-open]").forEach(inp => {
     const o = os[+inp.dataset.open], out = $(`#adj${inp.dataset.open}`);
     const upd = () => { const v = +inp.value, n = adjShares(o, v);
