@@ -149,7 +149,7 @@ async function load() {
       if (e.status === 404) throw new Error(`リポジトリ「${cfg().repo}」にアクセスできません（GitHub の返事: ${(e.detail || "").replace(/\s+/g, " ").slice(0, 100)}）。①名前の綴り ②トークンの対象がこのリポジトリか ③トークンの期限、を GitHub の Settings → Developer settings → Fine-grained tokens で確認してください`);
       throw e;
     }
-    const [open, closed, morning, midday, calls, prices, perf, notes, lessons, u, act, bookM, bookC, chal] = await Promise.all([
+    const [open, closed, morning, midday, calls, prices, perf, notes, lessons, u, act, bookM, bookC, chal, pushed] = await Promise.all([
       safe(() => json("data/positions/open.json"), []),
       safe(() => json("data/positions/closed.json"), []),
       safe(() => latest("data/trade/main/forecasts"), null),
@@ -164,8 +164,10 @@ async function load() {
       safe(async () => (await json("data/trade/main/book.json")).equity, []),
       safe(async () => (await json("data/trade/challenger/book.json")).equity, []),
       safe(() => json("data/trade/challenger.json"), null),
+      safe(() => json("data/user/push.json"), null),
     ]);
-    D = {open, closed, morning, midday, calls, prices, perf, notes, lessons, U: u, act, bookM, bookC, chal, at: new Date()};
+    D = {open, closed, morning, midday, calls, prices, perf, notes, lessons, U: u, act, bookM, bookC, chal,
+      push: pushed?.key ? {key: pushed.key, ids: (pushed.subs || []).map(s => s.id)} : null, at: new Date()};
     try { localStorage.setItem("cache", JSON.stringify(D)); } catch {}
     status(`更新 ${D.at.toLocaleTimeString("ja-JP", {hour: "2-digit", minute: "2-digit"})}`);
     for (const k in LZ) delete LZ[k];
@@ -175,7 +177,7 @@ async function load() {
     if (c) { D = JSON.parse(c); status(`${e.message}（前回の表示を出しています）`, true); } else status(e.message, true);
   }
   loading = false; $("#reload").classList.remove("spin");
-  render();
+  render(); readPush().catch(() => {});
 }
 // 画面を開いたときに読むデータ。読み終わったら描き直す
 function lazy(key, fn) {
@@ -247,6 +249,61 @@ async function dispatch(wf, inputs, box, doneMsg) {
 function saveU(op, key, {id = "", value, box = "#umsg", msg = "保存しました"} = {}) {
   return dispatch("appdata.yml", {op, key, id, value: value === undefined ? "" : JSON.stringify(value)}, box, msg)
     .catch(e => { const el = $(box); if (el) el.innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; return false; });
+}
+
+// ───────────── iPhone への通知（Web Push） ─────────────
+// 宛先を appdata.yml で data/user/push.json に渡し、Actions（src/push.py）が Apple の窓口へ直接送る。
+let pushSub = {on: false, id: "", read: false}, pushBusy = false;   // この端末の今の宛先
+const b64url = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const canPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const pushIdOf = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s.endpoint)))].slice(0, 6).map(b => b.toString(16).padStart(2, "0")).join("");
+async function readPush() {
+  if (!canPush()) return;
+  const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(), old = pushSub;
+  const same = s && (!D.push || b64url(s.options.applicationServerKey) === D.push.key);
+  pushSub = {on: !!same, id: s ? await pushIdOf(s) : "", read: true};
+  if (!old.read || old.on !== pushSub.on || old.id !== pushSub.id) { drawPush(); if (tab === "orders") render(); }
+}
+function pushState() {   // [状態, 説明, 押せる操作]
+  if (!canPush()) return ["使えません", "Safari の共有ボタンから「ホーム画面に追加」し、そのアイコンから開くと使えます。", ""];
+  if (Notification.permission === "denied") return ["止められています", "iPhone の 設定 → 通知 → 株AI で「通知を許可」をオンにしてください。", ""];
+  if (!D.push) return ["準備待ち", "鍵の設置（scripts/setup_push.py）が済むと、ここで始められます。", ""];
+  if (pushSub.on && D.push.ids.includes(pushSub.id)) return ["届きます", "下で選んだ種類の通知が、この iPhone に直接届きます。", "off"];
+  if (pushSub.on && LSJ("queue", []).some(q => q.inputs?.key === "push")) return ["送信待ち", "電波がつながると登録します。", ""];
+  return [LSJ("push", false) ? "切れています" : "オフ", LSJ("push", false) ? "もう一度オンにしてください（オンにした直後なら、登録に数分かかることがあります。↻ で読み直してください）。" : "朝・昼の注文や損切り・利確を、この iPhone に直接知らせます（ほかのアプリは要りません）。", "on"];
+}
+const pushLost = () => LSJ("push", false) && D.push && pushSub.read && !pushBusy && canPush() && pushState()[0] === "切れています";
+function pushBox() {
+  const [st, note, act] = pushState();
+  return `<div class="row"><span>この iPhone への通知</span><b>${pushBusy ? "処理中" : st}</b></div><div class="note">${pushBusy ? "1分ほどかかります。このままお待ちください。" : note}</div>
+    ${act ? `<button class="btn ${act === "on" ? "pri" : ""}" id="pushbtn" style="width:100%;margin-top:10px" ${pushBusy ? "disabled" : ""}>${act === "on" ? "通知を受け取る" : "この iPhone への通知を止める"}</button>` : ""}`;
+}
+function drawPush() {   // 入力中の設定を消さないよう、この欄だけ描き直す
+  const el = $("#pushbox"); if (!el) return;
+  el.innerHTML = pushBox();
+  const b = $("#pushbtn"); if (b) b.onclick = () => pushTurn(pushState()[2]);
+}
+async function pushTurn(to) {
+  if (pushBusy) return;
+  pushBusy = true; drawPush();
+  let bad = "";
+  try {
+    const ask = to === "on" ? await Notification.requestPermission() : "granted";   // 押した直後に聞く（iPhone の決まり）
+    const pm = (await navigator.serviceWorker.ready).pushManager, old = await pm.getSubscription();
+    if (ask !== "granted") bad = "通知が許可されませんでした";
+    else if (to === "on") {
+      await old?.unsubscribe();   // 切れた宛先や、前の鍵の宛先を使い回さない
+      const s = await pm.subscribe({userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(D.push.key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0))});
+      LSS("push", true); await readPush();
+      await saveU("add", "push", {value: [s.endpoint, b64url(s.getKey("p256dh")), b64url(s.getKey("auth"))], box: "#pushmsg", msg: "通知をオンにしました"});
+    } else {
+      const id = old && await pushIdOf(old);
+      await old?.unsubscribe(); LSS("push", false); await readPush();
+      if (id) await saveU("remove", "push", {id, box: "#pushmsg", msg: "通知を止めました"});
+    }
+  } catch (e) { bad = `通知の設定を変えられませんでした（${e.name || "エラー"}）`; }
+  pushBusy = false; drawPush();
+  if (bad) { toast(bad); const m = $("#pushmsg"); if (m) m.innerHTML = `<div class="alert bad">${esc(bad)}</div>`; }
 }
 
 // ───────────── データの見方 ─────────────
@@ -549,6 +606,7 @@ function alerts() {   // 注文タブの先頭に出すお知らせ（注文ご�
   const ml = monthLoss();
   if (ml.over) out.push(`<div class="alert bad"><b>🛑 今月の損失が上限を超えました</b><span>今月 ${pm(ml.v)}円（上限 ${yen(ml.lim)}円）。今月は新しい買いを休みましょう。</span></div>`);
   else if (ml.near) out.push(`<div class="alert"><b>⚠️ 今月の損失が上限に近い</b><span>今月 ${pm(ml.v)}円（上限 ${yen(ml.lim)}円）</span></div>`);
+  if (pushLost()) out.push('<div class="alert tap" data-go="settings"><b>🔕 通知が切れています</b><span>設定で「通知を受け取る」をもう一度押してください →</span></div>');
   const ex = P().tokenExp;
   if (ex && days(t, ex) <= 14) out.push(`<div class="alert ${days(t, ex) <= 3 ? "bad" : ""} tap" data-go="settings"><b>🔑 トークンの期限が近い</b><span>${esc(ex)} に切れます（あと ${Math.max(0, days(t, ex))}日）。GitHub で作り直して設定に貼ってください。</span></div>`);
   return out.join("");
@@ -1170,7 +1228,7 @@ function watch() {
       <div><label>値段（円）</label><input id="ap" inputmode="decimal" placeholder="${esc(px(quoteOf(d.ticker || opts[0])?.price))}"></div></div>
     <label>メモ（任意）</label><input id="an" placeholder="例 押し目で買い増し">
     <button class="primary" id="asave">🔔 アラートを保存</button><div id="umsg"></div>
-    <div class="note">場中（9:00〜15:30）に30分ごと、約20分遅れの値で見張り、新しく越えたときに ntfy に通知します（通知の設定で「自分のアラート」をオンに）。</div></div>
+    <div class="note">場中（9:00〜15:30）に30分ごと、約20分遅れの値で見張り、新しく越えたときに通知します（通知の設定で「自分のアラート」をオンに）。</div></div>
   <div class="card"><h2>アラート（${al.length}）</h2>${al.map(a => { const qq = quoteOf(a.ticker);
     return `<div class="row"><span>${esc(a.name || nameOf(a.ticker))} <b>${a.op === "<=" ? "↓" : "↑"} ${px(a.price)}</b>${a.note ? `<br><span class="sub">${esc(a.note)}</span>` : ""}</span>
       <span>${qq ? `<span class="sub">今 ${px(qq.price)}（${pct((a.price / qq.price - 1) * 100)}）</span>` : ""} <button class="btn sm" data-delal="${esc(a.id)}">削除</button></span></div>`; }).join("") || '<div class="empty">まだありません</div>'}</div>
@@ -1506,7 +1564,7 @@ function notifs() {
   if (cs === undefined) return loadingBox;
   if (cs?.error) return `<div class="alert bad"><b>読めませんでした</b><span>${cs.status === 403 ? "トークンに「Issues: 読み取り」の権限を足してください（GitHub → Settings → Developer settings → Fine-grained tokens → このトークン → Permissions）。" : esc(cs.error)}</span></div>`;
   const clean = s => String(s || "").replace(/^@\S+\s*/, "").replace(/\n?📄 レポート全文:.*$/m, "").replace(/\n?🔧 実行ログ:.*$/m, "").trim();
-  return `<div class="card tight"><div class="note" style="margin:0">朝・昼・夕の指示と、場中の見張り・約定の確認のお知らせ（新しい順・最大50件）。ntfy と同じ内容が GitHub にも残ります。</div></div>`
+  return `<div class="card tight"><div class="note" style="margin:0">朝・昼・夕の指示と、場中の見張り・約定の確認のお知らせ（新しい順・最大50件）。iPhone への通知と同じ内容が GitHub にも残ります。</div></div>`
     + (cs || []).map(c => `<div class="card"><div class="sub">${esc(new Date(c.created_at).toLocaleString("ja-JP", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}))}</div><div class="pre">${esc(clean(c.body))}</div></div>`).join("") || '<div class="empty">まだありません</div>';
 }
 
@@ -1593,16 +1651,18 @@ function settings() {
     <label>損切り・利確に「接近」とみなす幅（%）</label><input id="near" inputmode="decimal" value="${esc(p.nearPct)}"></div>
   <button class="primary" id="sv">保存</button>
   <h3>サーバーに保存する設定</h3>
-  <div class="card"><h2>通知（ntfy）の種類と静かな時間帯</h2>
+  <div class="card"><h2>通知</h2><div id="pushbox">${pushBox()}</div><div id="pushmsg"></div></div>
+  <div class="card"><h2>通知の種類と静かな時間帯</h2>
     ${NT.map(([k, t]) => `<label class="chk"><input type="checkbox" data-nt="${k}" ${n[k] !== false ? "checked" : ""}>${t}</label>`).join("")}
     <div class="inrow"><div><label>静かな時間帯（から）</label><input id="qf" type="time" value="${esc(n.quiet_from || "")}"></div><div><label>（まで）</label><input id="qt" type="time" value="${esc(n.quiet_to || "")}"></div></div>
-    <div class="note">静かな時間帯は音・振動なしで届きます（ntfy の一覧には残る）。失敗のお知らせはいつも届きます。通知をタップすると、このアプリの該当画面が開きます（iPhone では Safari で開くことがあります）。</div>
+    <div class="note">静かな時間帯は音を出さずに届きます。失敗のお知らせはいつも届きます。通知をタップすると、このアプリの該当画面が開きます。</div>
     <button class="btn" id="nsave" style="width:100%;margin-top:10px">通知の設定を保存</button></div>
   <div class="card"><h2>月の損失の上限</h2><label>今月の実現損失がこの額を超えたら、新しい買いを休むよう警告（円・0 で無し）</label>
     <input id="ll" inputmode="numeric" value="${esc(U().loss_limit || "")}" placeholder="例 30000"><button class="btn" id="llsave" style="width:100%;margin-top:10px">保存</button></div>
-  <div class="card"><h2>その他</h2><button class="btn" id="clr">表示用のキャッシュを消す</button><div class="note">アプリの版: v4.8（2026-12）</div></div>`;
+  <div class="card"><h2>その他</h2><button class="btn" id="clr">表示用のキャッシュを消す</button><div class="note">アプリの版: v4.9（2026-12）</div></div>`;
 }
 function bindSettings() {
+  drawPush(); readPush().catch(() => {});
   let plan = P().feePlan, size = P().size;
   $$("#fp button").forEach(b => b.onclick = () => { plan = b.dataset.p; $$("#fp button").forEach(x => x.classList.toggle("on", x === b)); $("#fpo").hidden = plan !== "online"; $("#fpc").hidden = plan !== "custom"; });
   $$("#fs button").forEach(b => b.onclick = () => { size = b.dataset.v; $$("#fs button").forEach(x => x.classList.toggle("on", x === b)); });
@@ -1625,7 +1685,7 @@ function bindSettings() {
 
 // ───────────── はじめの案内 ─────────────
 const GUIDE = [["👋", "株AI へようこそ", "毎朝 AI が30銘柄を調べて「買う・売る・何もしない」を決めます。あなたは注文を入れて、約定したらここに登録（買わなかったら「見送り」）するだけ。"],
-  ["📋", "注文タブ", "開くと最初に出る画面。今日やること・お知らせ・注文が並びます。朝 7:30・昼 11:40 に注文が届きます（ntfy に通知）。注文ごとに「約定した（登録）」か「自分の判断で見送り」を押します。"],
+  ["📋", "注文タブ", "開くと最初に出る画面。今日やること・お知らせ・注文が並びます。朝 7:30・昼 11:40 に注文が届きます（設定で通知をオンに）。注文ごとに「約定した（登録）」か「自分の判断で見送り」を押します。"],
   ["✅", "約定したら登録", "引け後、値動きから「約定したはず」を自動で判定して知らせます。登録が無いと、翌朝の AI が間違った保有を前提にしてしまいます。"],
   ["💼", "保有・資産・分析", "手数料（野村の表）込みの損益、NISA 枠、税、業種の偏りが見られます。分析は2つ: 実際に売買した「自分の売買」と、AI の買い・売りを全部数えた「AI の予想」。"],
   ["☰", "メニュー", "右上の ☰ から、現金・配当・ウォッチとアラート・答え合わせ・AI に質問・CSV 取り込み・稼働状況など。「?」をタップすると言葉の説明。"]];
@@ -1723,6 +1783,7 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => {
     document.addEventListener("visibilitychange", () => { if (!document.hidden) r.update().catch(() => {}); });
   }).catch(() => {});
+  navigator.serviceWorker.addEventListener("message", e => { if (/^#[\w/-]+$/.test(e.data?.go || "")) { location.hash = e.data.go; if (cfg().token) load(); } });   // 通知を押した
   let reloaded = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !reloaded) { reloaded = true; toast("新しい版にしました"); setTimeout(() => location.reload(), 600); } });
 }
