@@ -93,7 +93,7 @@ function nisaAdvice(cost, price, o) {
   if (!p.nisaFirst) return null;
   if (n.left <= 0) return {acc: "tokutei", text: "今年の NISA 成長投資枠は使い切りました。特定口座で買います。"};
   const y = o ? divYield(o.ticker) : null, tpPct = o?.take_profit && price ? (o.take_profit / price - 1) * 100 : null;
-  const short = tpPct != null && tpPct < 8 && !(y >= 3);
+  const short = tpPct != null && tpPct < 8 && !(y >= 3) && !o?.exit;   // exit のある注文は1〜2か月持つ前提
   if (short) return {acc: "tokutei", text: `利確まで ${pct(tpPct)} の短期の売買です。NISA の年の枠（残り ${man(n.left)}円）は売っても今年は戻らないので、特定口座がおすすめ。長く持つ・配当狙いの株に枠を残しましょう。`};
   const why = y >= 3 ? `配当利回り約 ${y.toFixed(1)}% で、長く持つなら配当も非課税。` : "利益が出ても税金がかかりません。";
   if (n.left >= cost) return {acc: "nisa", text: `NISA 枠で買えます（残り ${man(n.left)}円 → 買った後 ${man(n.left - cost)}円）。${why}`};
@@ -320,8 +320,9 @@ function quoteOf(tk) {
 function levelsOf(tk) {   // 損切り・利確（昼の変更 → 朝の変更 → 今日の買い注文）
   let lv = {};
   for (const doc of [D.morning, D.midday].filter(Boolean)) {
+    if (doc.levels?.[tk]) lv = {stop: doc.levels[tk].stop ?? undefined, take_profit: doc.levels[tk].take_profit ?? undefined};
     for (const o of doc.orders || []) if (o.ticker === tk && o.side === "buy") lv = {stop: o.stop ?? lv.stop, take_profit: o.take_profit ?? lv.take_profit};
-    for (const u of doc.updates || []) if (u.ticker === tk) lv = {stop: u.stop ?? lv.stop, take_profit: u.take_profit ?? lv.take_profit};
+    for (const u of doc.updates || []) if (u.ticker === tk) lv = {stop: u.stop ?? lv.stop, take_profit: u.take_profit ?? (u.clear_tp ? undefined : lv.take_profit)};
   }
   return lv;
 }
@@ -425,7 +426,7 @@ const TERMS = {
   nisa: ["NISA 成長投資枠", "年240万円・生涯1,200万円（簿価）まで、売却益と配当が非課税。売ると生涯枠は翌年に戻るが、年の枠は戻らない。損失は他の利益と相殺できない。"],
   dd: ["最大下落", "資産が一番高かったときから、一番下がったときまでの下落率。"],
   stop: ["損切り（逆指値）", "この値以下になったら自動で売る注文。損を小さく抑える。野村では「逆指値」で入れる。"],
-  tp: ["利確", "この値になったら売って利益を確定する指値。"],
+  tp: ["利確", "この値になったら売って利益を確定する指値。「なし」のときは入れない（上がった分は損切りを引き上げて守る）。"],
   harvest: ["損出し", "含み損の株を年内に売って損を確定し、その年の利益にかかる税金を減らすこと（特定口座どうし）。"],
   power: ["買付余力", "登録した現金から、今日まだ約定していない買い注文の代金を引いたもの（目安）。"],
   sector: ["業種の偏り", "同じ業種の株は一緒に動きやすい。1つの業種に偏ると、悪いニュースで全部下がる。"],
@@ -438,7 +439,7 @@ const TERMS = {
   realized: ["確定損益", "売って確定した損益の累計。売るとその分は取得額・評価額から外れ、確定損益に移る。合計（含み＋確定）が実際の増減。"],
   call: ["当たり・外れの決め方", "AI が「買い」「売り」と言った日の寄付（昼の判断は前場の終値）から、その日を1日目とした5営業日目の終値までの値動きで決める。買いは上がれば当たり、売りは下がれば当たり。あなたが実際に売買したかどうかは関係なく、全部数える。"],
   base5: ["全銘柄の平均", "同じ日に AI が予想した全銘柄を、同じ期間持った場合の平均。買いはこれより高く、売りはこれより低ければ、AI の選び方に意味がある（相場全体が上がっただけ、と区別するため）。"],
-  sim: ["注文どおりに買っていたら", "AI の買い注文を全部入れ、損切り・利確・5営業日目の終値のうち早いもので売った場合の損益（手数料込みの見積り）。指値に届かなかったものは入らない。"],
+  sim: ["注文どおりに買っていたら", "AI の買い注文を全部入れ、損切り・利確・期限（12/28 からの注文は40営業日、それより前は5営業日）のうち早いもので売った場合の損益（手数料込みの見積り）。指値に届かなかったものは入らない。"],
   diropen: ["寄付から見た方向", "予想した終値が、その日の寄付より上か下かを当てた割合。朝の時点で分かる夜間の値動きを除くので、実際の売買で取れる分に近い。50% が当てずっぽう。"],
   origin: ["AI どおり / 自分の判断", "登録のときに選ぶ。どちらの判断が儲かったかを分析で比べられる。"],
 };
@@ -551,6 +552,7 @@ function donut(items, center = "") {   // [{label, v, color?}] の円グラフ�
     <div>${items.map((x, i) => `<div class="row"><span><i class="dot" style="background:var(${col(x, i)})"></i>${esc(x.label)}</span><span class="num"><b>${(x.v / tot * 100).toFixed(0)}%</b> <span class="sub xs">${man(x.v)}円</span></span></div>`).join("")}</div></div>`;
 }
 function levelBar(price, stop, tp, buy) {
+  if (stop != null && tp == null && price) return `<div class="barlbl"><span>損切り ${px(stop)}（${pct((stop / price - 1) * 100)}）</span><span>利確 なし（損切りを引き上げて守る）</span></div>`;
   if (stop == null || tp == null || !(tp > stop)) return "";
   const at = v => Math.max(0, Math.min(100, (v - stop) / (tp - stop) * 100));
   return `<div class="bar"><u style="left:${at(buy)}%"></u><i style="left:${at(price)}%"></i></div>
@@ -725,9 +727,9 @@ function orders() {
               ...(md?.changes || []).map(c => `<div class="row"><span>${esc(nameOf(c.ticker))}</span><span>朝の${c.side === "buy" ? "買い" : "売り"}の指値を <b>${px(c.limit)}</b> に変更</span></div>`)].join("");
   if (ch) parts.push(`<div class="card"><h2>昼の取り消し・変更</h2>${ch}</div>`);
   const ups = uniq((D.open || []).map(l => l.ticker)).map(tk => {
-    const lv = levelsOf(tk); return lv.stop || lv.take_profit ? `<div class="row"><span>${esc(nameOf(tk))}</span><span class="num">損切り <b class="down">${px(lv.stop)}</b> ／ 利確 <b class="up">${px(lv.take_profit)}</b></span></div>` : "";
+    const lv = levelsOf(tk); return lv.stop || lv.take_profit ? `<div class="row"><span>${esc(nameOf(tk))}</span><span class="num">損切り <b class="down">${px(lv.stop)}</b> ／ 利確 ${lv.take_profit ? `<b class="up">${px(lv.take_profit)}</b>` : "なし"}</span></div>` : "";
   }).join("");
-  if (ups) parts.push(`<div class="card"><h2>保有株の逆指値・利確（最新）${qm("stop")}</h2>${ups}<div class="note">入れている逆指値・指値と違えば、直しておきましょう。</div></div>`);
+  if (ups) parts.push(`<div class="card"><h2>保有株の逆指値・利確（最新）${qm("stop")}</h2>${ups}<div class="note">入れている逆指値・指値と違えば、直しておきましょう。利確が「なし」の株は、利確の指値を入れません（入れてあれば取り消す）。上がった分は、損切りを毎朝引き上げて守ります。</div></div>`);
   const notes = [...(D.morning?.date === t ? D.morning.notes || [] : []), ...(md?.notes || [])];
   if (notes.length) parts.push(`<div class="card"><h2>メモ</h2>${notes.map(n => `<div class="row sub"><span>${esc(n)}</span></div>`).join("")}</div>`);
   parts.push(viewCard(), eventsCard());
@@ -847,6 +849,7 @@ function holdSummary() {
 // 含み益が出たら、損切りを建値（手数料込みの損益分岐）まで上げる提案
 function protectTip(v, lv) {
   if (!v.q || !(v.e.pre > 0)) return "";
+  if (D.morning?.levels) return "";   // 損切りの引き上げは毎朝 Python が決める（近づけすぎると、伸びる前に切られる）
   const be = breakEven(v.l.buy_price, v.l.shares, v.acc, v.l.buy_fee), p = v.q.price;
   const r = lv.stop ? v.l.buy_price - lv.stop : v.l.buy_price * 0.03;   // 1R（損切りまでの幅）
   if (p - v.l.buy_price < r || (lv.stop && lv.stop >= be)) return "";
@@ -984,7 +987,7 @@ function analysis() {
 let callSide = "all", callMore = false;
 const rate = (a, n) => n ? `${((a || 0) / n * 100).toFixed(0)}%` : "—";
 const avg = (a, f) => a.length ? sum(a, f) / a.length : null;
-const SIM = {tp: "利確", stop: "損切り", time: "5日目に売却", open: "保有中"};
+const SIM = {tp: "利確", stop: "損切り", time: "期限で売却", open: "保有中"};
 function callStats(cs) {
   const j = cs.filter(c => c.r5 != null), b = j.filter(c => c.base5 != null);
   return {n: cs.length, j: j.length, hit: j.filter(c => c.hit).length, r5: avg(j, c => c.r5), base: avg(b, c => c.base5)};
@@ -1031,7 +1034,7 @@ function ai() {
   ${buys.length ? `<div class="card"><h2><span>AI の注文どおりに全部買っていたら ${qm("sim")}</span></h2><div class="kpis">
       <div class="kpi"><span>損益の合計</span><b class="${cls(tot)}">${pm(tot)}円</b></div><div class="kpi"><span>1回の平均</span><b class="${cls(avg(fin, c => c.sim.ret))}">${pct(avg(fin, c => c.sim.ret), 2)}</b></div>
       <div class="kpi"><span>勝ち</span><b>${fin.filter(c => c.sim.yen > 0).length} / ${fin.length}回</b></div></div>
-    <div class="row"><span>終わり方</span><span class="sub">利確 ${cnt("tp")}・損切り ${cnt("stop")}・5日目 ${cnt("time")}・保有中 ${cnt("open")}</span></div>
+    <div class="row"><span>終わり方</span><span class="sub">利確 ${cnt("tp")}・損切り ${cnt("stop")}・期限 ${cnt("time")}・保有中 ${cnt("open")}</span></div>
     <div class="row"><span>買えなかった</span><span class="sub">約定せず ${cnt("nofill")}・安全柵で注文なし ${cnt("noorder")}</span></div><div class="note">注文ごとに株数が違うので、1回の平均（%）と合計（円）の向きが合わないことがあります。</div></div>` : ""}
   ${tk.length ? `<div class="card"><h2>銘柄ごとの買い・売りの当たり</h2><table class="tbl"><tr><th>銘柄</th><th>買い</th><th>売り</th><th>当たり</th></tr>${tk.map(t => `<tr class="tap" data-stock="${esc(t.k)}"><td>${esc(t.nm.slice(0, 10))}</td>${[t.b, t.s].map(x => `<td>${x.n ? `${x.hit}/${x.j}` : "—"}</td>`).join("")}<td>${rate(t.x.hit, t.x.j)}</td></tr>`).join("")}</table>
     <div class="note">当たり / 判定した回数。0/0 は判定待ちです。</div></div>` : ""}
@@ -1199,7 +1202,7 @@ function stock() {
   if (!s) return head + (lots.length ? holdBox(lots) : "") + '<div class="card empty">この銘柄は AI の予想の対象外です（30銘柄のみ）</div>';
   return head + `<div class="card"><h2>AI の予想</h2>
     ${rangeViz(s.day1, s.ref_close, `当日（${esc(D.morning.dates?.[0] || "")}）の終値`)}${rangeViz(s.day5, s.ref_close, `5営業日後（${esc(D.morning.dates?.[4] || "")}）の終値`)}
-    ${s.stop || s.take_profit ? `<div class="row"><span>損切り / 利確</span><span class="num"><b class="down">${px(s.stop)}</b> / <b class="up">${px(s.take_profit)}</b></span></div>` : ""}</div>
+    ${s.stop || s.take_profit ? `<div class="row"><span>損切り / 利確</span><span class="num"><b class="down">${s.stop ? px(s.stop) : "—"}</b> / <b class="up">${s.take_profit ? px(s.take_profit) : "なし"}</b></span></div>` : ""}</div>
   ${ai?.vs_morning ? `<div class="card"><h2>昼の見直し</h2><div style="font-size:14px">${esc(ai.vs_morning)}</div></div>` : ""}
   <div class="card"><h2>AI の理由</h2><ul class="reasons">${(s.reasons || []).map(r => `<li>${esc(r)}</li>`).join("")}</ul>
     ${s.risk ? `<div class="alert" style="margin-bottom:0"><b>⚠️ リスク</b><span>${esc(ai?.risk || s.risk)}</span></div>` : ""}
